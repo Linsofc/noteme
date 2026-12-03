@@ -1,0 +1,73 @@
+<!doctype html>
+<html lang="id">
+    <head>
+        <meta charset="utf-8" />
+        <meta name="viewport" content="width=device-width,initial-scale=1" />
+        <title>Profil — NoteMe</title>
+        <link rel="stylesheet" href="css/style.css" />
+        <script src="js/config.js" defer></script>
+        <script src="js/api.js" defer></script>
+        <script src="js/app.js" defer></script>
+    </head>
+    <body class="paper" data-page="profile">
+        <header class="topbar">
+            <a class="brand" href="dashboard.html"
+                ><span class="brand-mark">N</span> NoteMe</a
+            >
+            <nav>
+                <span class="user-name"></span
+                ><button id="logout" class="text-button">Keluar</button>
+            </nav>
+        </header>
+        <main class="wrap workspace">
+            <aside class="sidebar">
+                <p class="eyebrow">RUANG KERJAMU</p>
+                <a class="nav-link" href="dashboard.html">Ikhtisar</a
+                ><a class="nav-link" href="notes.html">Semua catatan</a
+                ><a class="nav-link active" href="profile.html">Profil</a>
+            </aside>
+            <section class="workspace-main">
+                <p class="eyebrow">AKUNMU</p>
+                <h1>Profil</h1>
+                <article class="profile-card">
+                    <div class="profile-avatar">N</div>
+                    <div>
+                        <h2 class="user-name"></h2>
+                        <p>Informasi profil akun NoteMe.</p>
+                    </div>
+                </article>
+                <form id="profile-form" class="profile-form">
+                    <label
+                        >Nama<input
+                            id="profile-name"
+                            name="name"
+                            required
+                            minlength="2"
+                            maxlength="80" /></label
+                    ><label
+                        >Email<input
+                            id="profile-email"
+                            type="email"
+                            readonly /></label
+                    ><label
+                        >Password saat ini<input
+                            id="current-password"
+                            type="password"
+                            autocomplete="current-password" /></label
+                    ><label
+                        >Password baru<input
+                            id="new-password"
+                            type="password"
+                            minlength="8"
+                            autocomplete="new-password"
+                    /></label>
+                    <p class="muted">
+                        Biarkan password kosong jika tidak ingin mengubahnya.
+                    </p>
+                    <button class="button">Simpan profil</button>
+                </form>
+            </section>
+        </main>
+        <div id="toast" class="toast" hidden></div>
+    </body>
+</html>

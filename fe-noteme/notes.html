@@ -1,0 +1,98 @@
+<!doctype html>
+<html lang="id">
+    <head>
+        <meta charset="utf-8" />
+        <meta name="viewport" content="width=device-width,initial-scale=1" />
+        <title>Catatan — NoteMe</title>
+        <link rel="stylesheet" href="css/style.css" />
+        <script src="js/config.js" defer></script>
+        <script src="js/api.js" defer></script>
+        <script src="js/app.js" defer></script>
+    </head>
+    <body class="paper" data-page="notes">
+        <header class="topbar">
+            <a class="brand" href="dashboard.html"
+                ><span class="brand-mark">N</span> NoteMe</a
+            >
+            <nav>
+                <span class="user-name"></span
+                ><button id="logout" class="text-button">Keluar</button>
+            </nav>
+        </header>
+        <main class="wrap workspace">
+            <aside class="sidebar">
+                <p class="eyebrow">RUANG KERJAMU</p>
+                <a class="nav-link" href="dashboard.html">Ikhtisar</a
+                ><a class="nav-link active" href="notes.html">Semua catatan</a
+                ><a class="nav-link" href="profile.html">Profil</a
+                ><a class="nav-link" href="#" data-api-docs>Dokumentasi API</a>
+            </aside>
+            <section class="workspace-main">
+                <div class="page-heading">
+                    <div>
+                        <p class="eyebrow">KUMPULAN IDE</p>
+                        <h1>Semua catatan</h1>
+                        <p>Cari, baca, dan rapikan pikiranmu.</p>
+                    </div>
+                    <button id="create-note" class="button">
+                        + Catatan baru
+                    </button>
+                </div>
+                <div class="section-heading">
+                    <h2>Catatanmu</h2>
+                    <input
+                        id="search"
+                        class="search"
+                        placeholder="Cari judul atau isi…"
+                        aria-label="Cari catatan"
+                    /><select
+                        id="category-filter"
+                        class="search"
+                        aria-label="Filter kategori"
+                    >
+                        <option value="">Semua kategori</option>
+                        <option>Personal</option>
+                        <option>Belajar</option>
+                        <option>Pekerjaan</option>
+                        <option>Ide</option>
+                    </select>
+                </div>
+                <div id="notes-list" class="notes-grid"></div>
+            </section>
+        </main>
+        <div id="editor" class="modal-backdrop" hidden>
+            <form id="note-form" class="editor">
+                <button type="button" id="close-editor" class="modal-close">
+                    ×
+                </button>
+                <p class="eyebrow">RUANGKAN PIKIRAN</p>
+                <h2>Catatan</h2>
+                <label
+                    >Judul<input
+                        id="note-title"
+                        maxlength="160"
+                        required /></label
+                ><label
+                    >Kategori<select id="note-category">
+                        <option>Personal</option>
+                        <option>Belajar</option>
+                        <option>Pekerjaan</option>
+                        <option>Ide</option>
+                    </select></label
+                ><label
+                    >Isi<textarea id="note-content" rows="8"></textarea>
+                </label>
+                <div class="editor-actions">
+                    <button
+                        type="button"
+                        id="cancel-editor"
+                        class="button ghost"
+                    >
+                        Batal</button
+                    ><button class="button">Simpan catatan</button>
+                </div>
+            </form>
+        </div>
+        <div id="toast" class="toast" hidden></div>
+    </body>
+</html>

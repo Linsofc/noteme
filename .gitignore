@@ -1,0 +1,9 @@
+be-noteme/main-server/config/config.local.php
+be-noteme/note-server/config/config.local.php
+be-noteme/storage/cache/*
+!be-noteme/storage/cache/.gitkeep
+be-noteme/storage/logs/*
+!be-noteme/storage/logs/.gitkeep
+be-noteme/storage/sessions/*
+!be-noteme/storage/sessions/.gitkeep
+
