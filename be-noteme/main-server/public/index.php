@@ -131,7 +131,7 @@ try {
             if ($method === 'PUT') {
                 require_csrf();
                 $b = body_json();
-                ok(rpc_call('notes.update', $base + $b + ['id' => $id], true), 'Catatan diperbarui.');
+                ok(rpc_call('notes.update', ['user_id' => $u['id'], 'id' => $id] + $b, true), 'Catatan diperbarui.');
             }
             if ($method === 'DELETE') {
                 require_csrf();

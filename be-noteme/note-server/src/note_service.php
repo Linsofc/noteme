@@ -27,7 +27,8 @@ function note_dispatch(string $method, array $p): array
         return $data;
     }
     if ($method === 'notes.get') {
-        $id = (int)($p['id'] ?? 0);
+        $id = filter_var($p['id'] ?? null, FILTER_VALIDATE_INT);
+        if (!$id || $id < 1) throw new InvalidArgumentException('ID catatan tidak valid');
         $key = 'detail:' . $uid . ':' . $id;
         $hit = cache_get($key);
         if ($hit !== null) {
@@ -59,7 +60,7 @@ function note_dispatch(string $method, array $p): array
         return ['id' => $s->insert_id];
     }
     if ($method === 'notes.update') {
-        $id = (int)($p['id'] ?? 0);
+        $id = filter_var($p['id'] ?? null, FILTER_VALIDATE_INT);
         $title = $p['title'] ?? null;
         $content = $p['content'] ?? '';
         $category = $p['category'] ?? 'Personal';
@@ -67,20 +68,30 @@ function note_dispatch(string $method, array $p): array
         $title = trim($title);
         $content = trim($content);
         $category = trim($category);
-        if ($id < 1 || $title === '' || mb_strlen($title) > 160 || mb_strlen($content) > 50000 || mb_strlen($category) > 60) throw new InvalidArgumentException('Data catatan tidak valid');
-        $pin = !empty($p['is_pinned']) ? 1 : 0;
-        $s = $db->prepare('UPDATE notes SET title=?,content=?,category=?,is_pinned=? WHERE id=? AND user_id=?');
-        $s->bind_param('sssiii', $title, $content, $category, $pin, $id, $uid);
+        if (!$id || $id < 1 || $title === '' || mb_strlen($title) > 160 || mb_strlen($content) > 50000 || mb_strlen($category) > 60) throw new InvalidArgumentException('Data catatan tidak valid');
+        if (array_key_exists('is_pinned', $p) && $p['is_pinned'] !== null) {
+            if (!is_bool($p['is_pinned']) && !in_array($p['is_pinned'], [0, 1, '0', '1'], true)) {
+                throw new InvalidArgumentException('Status pin tidak valid');
+            }
+            $pin = !empty($p['is_pinned']) ? 1 : 0;
+            $s = $db->prepare('UPDATE notes SET title=?,content=?,category=?,is_pinned=? WHERE id=? AND user_id=?');
+            $s->bind_param('sssiii', $title, $content, $category, $pin, $id, $uid);
+        } else {
+            $s = $db->prepare('UPDATE notes SET title=?,content=?,category=? WHERE id=? AND user_id=?');
+            $s->bind_param('sssii', $title, $content, $category, $id, $uid);
+        }
         $s->execute();
-        $check = $db->prepare('SELECT id FROM notes WHERE id=? AND user_id=?');
+        $check = $db->prepare('SELECT id,is_pinned FROM notes WHERE id=? AND user_id=?');
         $check->bind_param('ii', $id, $uid);
         $check->execute();
-        if (!$check->get_result()->fetch_row()) throw new OutOfBoundsException('Catatan tidak ditemukan');
+        $row = $check->get_result()->fetch_assoc();
+        if (!$row) throw new OutOfBoundsException('Catatan tidak ditemukan');
         cache_invalidate_user($uid);
-        return ['updated' => true];
+        return ['updated' => true, 'is_pinned' => (bool)$row['is_pinned']];
     }
     if ($method === 'notes.delete') {
-        $id = (int)($p['id'] ?? 0);
+        $id = filter_var($p['id'] ?? null, FILTER_VALIDATE_INT);
+        if (!$id || $id < 1) throw new InvalidArgumentException('ID catatan tidak valid');
         $s = $db->prepare('DELETE FROM notes WHERE id=? AND user_id=?');
         $s->bind_param('ii', $id, $uid);
         $s->execute();
@@ -89,7 +100,8 @@ function note_dispatch(string $method, array $p): array
         return ['deleted' => true];
     }
     if ($method === 'notes.togglePin') {
-        $id = (int)($p['id'] ?? 0);
+        $id = filter_var($p['id'] ?? null, FILTER_VALIDATE_INT);
+        if (!$id || $id < 1) throw new InvalidArgumentException('ID catatan tidak valid');
         $s = $db->prepare('UPDATE notes SET is_pinned=1-is_pinned WHERE id=? AND user_id=?');
         $s->bind_param('ii', $id, $uid);
         $s->execute();
