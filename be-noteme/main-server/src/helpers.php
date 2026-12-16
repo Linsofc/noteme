@@ -55,9 +55,11 @@ function body_json(): array
 {
     $type = strtolower(trim(explode(';', $_SERVER['CONTENT_TYPE'] ?? '')[0]));
     if ($type !== 'application/json') fail(415, 'UNSUPPORTED_MEDIA_TYPE', 'Gunakan Content-Type: application/json.');
-    $raw = file_get_contents('php://input');
-    $value = json_decode($raw ?: '{}', true);
-    if (!is_array($value) || json_last_error() !== JSON_ERROR_NONE) fail(400, 'INVALID_JSON', 'Body harus berupa JSON yang valid.');
+    $raw = trim((string)file_get_contents('php://input'));
+    if ($raw === '') return [];
+    if (!str_starts_with($raw, '{')) fail(400, 'INVALID_JSON', 'Body harus berupa objek JSON yang valid.');
+    $value = json_decode($raw, true);
+    if (!is_array($value) || json_last_error() !== JSON_ERROR_NONE) fail(400, 'INVALID_JSON', 'Body harus berupa objek JSON yang valid.');
     return $value;
 }
 
@@ -114,7 +116,10 @@ function rpc_call(string $method, array $params, bool $write = false): array
                 $error = $response['error'];
                 if (($error['code'] ?? 0) === -32602) fail(422, 'VALIDATION_ERROR', $error['message'] ?? 'Parameter tidak valid.');
                 if (($error['code'] ?? 0) === -32004) fail(404, 'NOT_FOUND', 'Catatan tidak ditemukan.');
-                if (($error['code'] ?? 0) === -32001) fail(401, 'RPC_AUTH_FAILED', 'Autentikasi internal gagal.');
+                if (($error['code'] ?? 0) === -32001) {
+                    log_event('rpc internal_auth_failed method=' . $method);
+                    fail(500, 'RPC_ERROR', 'Autentikasi layanan internal gagal.');
+                }
                 fail(500, 'RPC_ERROR', 'Permintaan catatan gagal diproses.');
             }
             if (is_array($response) && ($response['id'] ?? null) === $id && array_key_exists('result', $response)) return $response['result'];

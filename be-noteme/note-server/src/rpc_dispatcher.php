@@ -26,6 +26,7 @@ if (
 
 try {
     $result = note_dispatch($request['method'], $request['params']);
+    nlog('rpc method=' . $request['method'] . ' id=' . $request['id'] . ' status=ok');
     header('Content-Type: application/json; charset=utf-8');
     echo json_encode(['jsonrpc' => '2.0', 'result' => $result, 'id' => $request['id']], JSON_UNESCAPED_UNICODE);
 } catch (InvalidArgumentException $error) {
