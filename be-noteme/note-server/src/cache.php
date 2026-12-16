@@ -9,7 +9,12 @@ function cache_get(string $key): ?array
         nlog('cache MISS key=' . $shortKey . ' reason=not_found');
         return null;
     }
-    $d = json_decode((string)@file_get_contents($file), true);
+    $raw = @file_get_contents($file);
+    if ($raw === false) {
+        nlog('cache MISS key=' . $shortKey . ' reason=not_found');
+        return null;
+    }
+    $d = json_decode($raw, true);
     if (!is_array($d) || !is_array($d['value'] ?? null) || ($d['expires'] ?? 0) < time()) {
         @unlink($file);
         nlog('cache MISS key=' . $shortKey . ' reason=expired');
@@ -32,7 +37,13 @@ function cache_set(string $key, array $value): void
         'expires' => time() + (int)($c['cache_ttl'] ?? 60),
         'value' => $value
     ], JSON_UNESCAPED_UNICODE);
-    if (file_put_contents($tmp, $data, LOCK_EX) !== false) @rename($tmp, $file);
+    if (file_put_contents($tmp, $data, LOCK_EX) !== false) {
+        if (!@rename($tmp, $file)) {
+            @unlink($tmp);
+        }
+    } else {
+        @unlink($tmp);
+    }
 }
 function cache_invalidate_user(int $uid): void
 {

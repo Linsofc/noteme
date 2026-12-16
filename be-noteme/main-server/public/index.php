@@ -1,7 +1,15 @@
 <?php
+ini_set('display_errors', '0');
 require __DIR__ . '/../src/helpers.php';
-$path = parse_url($_SERVER['REQUEST_URI'] ?? '/', PHP_URL_PATH) ?: '/';
+
+$rawPath = parse_url($_SERVER['REQUEST_URI'] ?? '/', PHP_URL_PATH) ?: '/';
+if (PHP_SAPI === 'cli-server' && $rawPath !== '/' && is_file(__DIR__ . $rawPath)) {
+    return false;
+}
+$path = $rawPath !== '/' ? rtrim($rawPath, '/') : '/';
 $method = $_SERVER['REQUEST_METHOD'] ?? 'GET';
+
+header('X-Content-Type-Options: nosniff');
 $c = config();
 $origin = $_SERVER['HTTP_ORIGIN'] ?? '';
 if ($origin === $c['frontend_origin']) {
@@ -39,16 +47,32 @@ $sessionDir = __DIR__ . '/../../storage/sessions';
 if (!is_dir($sessionDir)) @mkdir($sessionDir, 0770, true);
 session_save_path($sessionDir);
 session_name($c['session_name'] ?? 'noteme_session');
-session_set_cookie_params(['httponly' => true, 'secure' => (!empty($_SERVER['HTTPS']) && $_SERVER['HTTPS'] !== 'off'), 'samesite' => 'Lax', 'path' => '/']);
+$isHttps = !empty($_SERVER['HTTPS']) && $_SERVER['HTTPS'] !== 'off';
+session_set_cookie_params([
+    'httponly' => true,
+    'secure' => $isHttps,
+    'samesite' => 'Lax',
+    'path' => '/'
+]);
 session_start();
+
 try {
     if ($path === '/api/register' && $method === 'POST') {
+        session_write_close();
         $b = body_json();
-        if (!is_string($b['name'] ?? null) || !is_string($b['email'] ?? null) || !is_string($b['password'] ?? null)) fail(422, 'VALIDATION_ERROR', 'Nama, email, atau password tidak valid.');
+        if (!is_string($b['name'] ?? null) || !is_string($b['email'] ?? null) || !is_string($b['password'] ?? null)) {
+            fail(422, 'VALIDATION_ERROR', 'Nama, email, atau password tidak valid.');
+        }
         $name = trim($b['name']);
         $email = strtolower(trim($b['email']));
         $pass = $b['password'];
-        if (strlen($name) < 2 || strlen($name) > 80 || !filter_var($email, FILTER_VALIDATE_EMAIL) || strlen($pass) < 8) fail(422, 'VALIDATION_ERROR', 'Nama, email, atau password tidak memenuhi ketentuan.');
+        if (
+            mb_strlen($name) < 2 || mb_strlen($name) > 80
+            || strlen($email) > 190 || !filter_var($email, FILTER_VALIDATE_EMAIL)
+            || strlen($pass) < 8 || strlen($pass) > 72
+        ) {
+            fail(422, 'VALIDATION_ERROR', 'Nama (2–80 karakter), email valid, dan password (8–72 karakter) wajib dipenuhi.');
+        }
         $q = db()->prepare('INSERT INTO users(name,email,password) VALUES(?,?,?)');
         $hash = password_hash($pass, PASSWORD_DEFAULT);
         try {
@@ -62,9 +86,14 @@ try {
     }
     if ($path === '/api/login' && $method === 'POST') {
         $b = body_json();
-        if (!is_string($b['email'] ?? null) || !is_string($b['password'] ?? null)) fail(422, 'VALIDATION_ERROR', 'Email atau password tidak valid.');
+        if (!is_string($b['email'] ?? null) || !is_string($b['password'] ?? null)) {
+            fail(422, 'VALIDATION_ERROR', 'Email atau password tidak valid.');
+        }
         $email = strtolower(trim($b['email']));
         $pass = $b['password'];
+        if (strlen($email) > 190 || strlen($pass) > 72) {
+            fail(401, 'INVALID_CREDENTIALS', 'Email atau password salah.');
+        }
         $q = db()->prepare('SELECT id,name,email,password FROM users WHERE email=?');
         $q->bind_param('s', $email);
         $q->execute();
@@ -79,23 +108,42 @@ try {
         require_user();
         require_csrf();
         $_SESSION = [];
+        if (ini_get('session.use_cookies')) {
+            $cp = session_get_cookie_params();
+            setcookie(session_name(), '', [
+                'expires' => time() - 3600,
+                'path' => $cp['path'] ?: '/',
+                'domain' => $cp['domain'] ?: '',
+                'secure' => (bool)$cp['secure'],
+                'httponly' => (bool)$cp['httponly'],
+                'samesite' => $cp['samesite'] ?: 'Lax'
+            ]);
+        }
         session_destroy();
         ok(null, 'Logout berhasil.');
     }
     if ($path === '/api/me' && $method === 'GET') {
         $u = require_user();
-        ok(['user' => $u, 'csrf_token' => csrf()]);
+        $token = csrf();
+        session_write_close();
+        ok(['user' => $u, 'csrf_token' => $token]);
     }
     if ($path === '/api/me' && $method === 'PUT') {
         $u = require_user();
         require_csrf();
         $b = body_json();
-        if (!is_string($b['name'] ?? null) || !is_string($b['current_password'] ?? '') || !is_string($b['new_password'] ?? '')) fail(422, 'VALIDATION_ERROR', 'Data profil tidak valid.');
+        if (!is_string($b['name'] ?? null) || !is_string($b['current_password'] ?? '') || !is_string($b['new_password'] ?? '')) {
+            fail(422, 'VALIDATION_ERROR', 'Data profil tidak valid.');
+        }
         $name = trim($b['name']);
         $current = $b['current_password'] ?? '';
         $next = $b['new_password'] ?? '';
-        if (strlen($name) < 2 || strlen($name) > 80) fail(422, 'VALIDATION_ERROR', 'Nama harus terdiri dari 2 sampai 80 karakter.');
-        if ($next !== '' && (strlen($next) < 8 || $current === '')) fail(422, 'VALIDATION_ERROR', 'Password baru minimal 8 karakter dan memerlukan password saat ini.');
+        if (mb_strlen($name) < 2 || mb_strlen($name) > 80) {
+            fail(422, 'VALIDATION_ERROR', 'Nama harus terdiri dari 2 sampai 80 karakter.');
+        }
+        if ($next !== '' && (strlen($next) < 8 || strlen($next) > 72 || $current === '' || strlen($current) > 72)) {
+            fail(422, 'VALIDATION_ERROR', 'Password baru harus 8–72 karakter dan memerlukan password saat ini.');
+        }
         $db = db();
         if ($next !== '') {
             $s = $db->prepare('SELECT password FROM users WHERE id=?');
@@ -112,40 +160,51 @@ try {
         }
         $s->execute();
         $_SESSION['user']['name'] = $name;
-        ok(['user' => $_SESSION['user']], 'Profil diperbarui.');
+        $updatedUser = $_SESSION['user'];
+        session_write_close();
+        ok(['user' => $updatedUser], 'Profil diperbarui.');
     }
     if (str_starts_with($path, '/api/notes')) {
         $u = require_user();
         $base = ['user_id' => $u['id']];
+        if (in_array($method, ['POST', 'PUT', 'DELETE'], true)) {
+            require_csrf();
+        }
+        // Release session file lock before network I/O & potential RPC retries
+        session_write_close();
+
         if ($method === 'GET' && $path === '/api/notes') {
-            $params = $base + ['q' => trim($_GET['q'] ?? ''), 'category' => trim($_GET['category'] ?? '')];
+            $rawQ = $_GET['q'] ?? '';
+            $rawCat = $_GET['category'] ?? '';
+            if (!is_string($rawQ) || !is_string($rawCat)) {
+                fail(422, 'VALIDATION_ERROR', 'Parameter pencarian atau kategori tidak valid.');
+            }
+            $params = $base + ['q' => trim($rawQ), 'category' => trim($rawCat)];
             ok(rpc_call('notes.list', $params));
         }
         if (preg_match('#^/api/notes/(\d+)(/pin)?$#', $path, $m)) {
             $id = (int)$m[1];
             if (!empty($m[2]) && $method === 'POST') {
-                require_csrf();
                 ok(rpc_call('notes.togglePin', $base + ['id' => $id], true), 'Status pin diperbarui.');
             }
             if ($method === 'GET') ok(rpc_call('notes.get', $base + ['id' => $id]));
             if ($method === 'PUT') {
-                require_csrf();
                 $b = body_json();
                 ok(rpc_call('notes.update', ['user_id' => $u['id'], 'id' => $id] + $b, true), 'Catatan diperbarui.');
             }
             if ($method === 'DELETE') {
-                require_csrf();
                 ok(rpc_call('notes.delete', $base + ['id' => $id], true), 'Catatan dihapus.');
             }
         }
         if ($path === '/api/notes' && $method === 'POST') {
-            require_csrf();
             $b = body_json();
             ok(rpc_call('notes.create', $base + $b, true), 'Catatan dibuat.', 201);
         }
     }
+    session_write_close();
     fail(404, 'NOT_FOUND', 'Endpoint tidak ditemukan.');
 } catch (Throwable $e) {
+    if (session_status() === PHP_SESSION_ACTIVE) session_write_close();
     log_event('error type=' . get_class($e));
     fail(500, 'INTERNAL_ERROR', 'Terjadi kesalahan pada server.');
 }

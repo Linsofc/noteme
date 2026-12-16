@@ -1,57 +1,151 @@
 <!doctype html>
 <html lang="id">
-    <head>
-        <meta charset="utf-8" />
-        <meta name="viewport" content="width=device-width,initial-scale=1" />
-        <title>NoteMe — catatan untuk pikiranmu</title>
-        <link rel="stylesheet" href="css/style.css" />
-    </head>
-    <body class="paper" data-page="landing">
-        <header class="topbar">
-            <a class="brand" href="index.html"
-                ><span class="brand-mark">N</span> NoteMe</a
-            >
-            <nav>
-                <a href="login.html">Masuk</a
-                ><a class="button button-small" href="register.html"
-                    >Mulai menulis</a
-                >
-            </nav>
-        </header>
-        <main class="landing wrap">
-            <section class="hero-copy">
-                <span class="eyebrow">RUANG KECIL UNTUK IDE BESAR</span>
-                <h1>Catat dulu.<br /><em>Rapikan nanti.</em></h1>
-                <p>
-                    Tempat sederhana untuk menyimpan ide, rencana, dan hal-hal
-                    kecil yang tak ingin kamu lupakan.
-                </p>
-                <div class="hero-actions">
-                    <a class="button" href="register.html">Buat akun gratis</a
-                    ><a class="button ghost" href="login.html"
-                        >Saya sudah punya akun</a
-                    >
-                </div>
-                <div class="scribble">
-                    ✳ ide baik<br />dimulai dari satu baris ↗
-                </div>
-            </section>
-            <section class="paper-preview">
-                <div class="spiral"></div>
-                <span class="tape"></span><small>CATATAN HARI INI</small>
-                <h2>Hal yang ingin kuingat</h2>
-                <ul>
-                    <li>Mulai dari yang sederhana</li>
-                    <li>Sisakan ruang untuk ide baru</li>
-                    <li>Jangan lupa istirahat</li>
-                </ul>
-                <div class="circle-doodle">✎</div>
-            </section>
-        </main>
-        <footer class="wrap footer">
-            Dibuat untuk pikiran yang penuh ide.
-            <a href="#" data-api-docs>Dokumentasi API</a>
-        </footer>
-        <script src="js/config.js" defer></script>
-    </body>
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <title>NoteMe — catatan pribadi bergaya buku sketsa</title>
+    <link rel="stylesheet" href="css/style.css" />
+    <script src="js/config.js" defer></script>
+  </head>
+  <body class="paper" data-page="landing">
+    <header class="topbar">
+      <a class="brand" href="index.html">
+        <span class="brand-mark" aria-hidden="true">
+          <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M12 20h9" />
+            <path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z" />
+          </svg>
+        </span>
+        NoteMe
+      </a>
+      <nav>
+        <a href="login.html">Masuk</a>
+        <a class="button button-small" href="register.html">Mulai menulis</a>
+      </nav>
+    </header>
+
+    <main class="landing-main wrap">
+      <section class="landing-hero">
+        <div class="hero-copy">
+          <p class="eyebrow">RUANG KECIL UNTUK IDE BESAR</p>
+          <h1>Catat dulu.<br /><em>Rapikan nanti.</em></h1>
+          <p>
+            Buku catatan digital pribadi untuk menangkap ide mendadak, rangkuman kuliah,
+            dan daftar rencana harian tanpa tampilan kaku yang menghalangi pikiranmu.
+          </p>
+          <div class="hero-actions">
+            <a class="button" href="register.html">
+              <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M12 5v14" />
+                <path d="M5 12h14" />
+              </svg>
+              Buat akun gratis
+            </a>
+            <a class="button ghost" href="login.html">Saya sudah punya akun</a>
+          </div>
+          <div class="scribble">
+            <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M9.5 2 11 7.5 16.5 9 11 10.5 9.5 16 8 10.5 2.5 9 8 7.5Z" />
+              <path d="M18 14l1 3 3 1-3 1-1 3-1-3-3-1 3-1Z" />
+            </svg>
+            <span>Ide baik selalu dimulai dari satu baris coretan</span>
+          </div>
+        </div>
+
+        <article class="paper-preview" aria-label="Contoh lembar catatan NoteMe">
+          <div class="spiral" aria-hidden="true"></div>
+          <span class="tape" aria-hidden="true"></span>
+          <small>LEMBAR HARI INI · PERSONAL</small>
+          <h2>Hal yang ingin kuingat minggu ini</h2>
+          <ul>
+            <li>Rangkum materi RPC &amp; Cache-Aside sebelum diskusi kelompok</li>
+            <li>Simpan ide topik tugas akhir di kategori Belajar</li>
+            <li>Sematkan daftar belanja akhir pekan di bagian paling atas</li>
+          </ul>
+          <div class="preview-tags">
+            <span class="badge badge-pin">Tersemat</span>
+            <span class="badge">Belajar</span>
+            <span class="badge">Ide</span>
+          </div>
+          <div class="circle-doodle" aria-hidden="true">
+            <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M17 3a2.83 2.83 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5Z" />
+            </svg>
+          </div>
+        </article>
+      </section>
+
+      <section class="feature-showcase" aria-labelledby="showcase-title">
+        <div class="showcase-header">
+          <p class="eyebrow">KENAPA MENCATAT DI NOTEME</p>
+          <h2 id="showcase-title">Seperti buku tulis di mejamu, tetapi selalu mudah dicari</h2>
+          <p>Dirancang agar kamu fokus menulis dan menemukan kembali catatanmu dalam hitungan detik.</p>
+        </div>
+
+        <div class="asymmetric-grid">
+          <article class="sketch-card">
+            <div class="sketch-card-icon" aria-hidden="true">
+              <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+                <circle cx="11" cy="11" r="7" />
+                <path d="m20 20-3.5-3.5" />
+              </svg>
+            </div>
+            <h3>Pencarian cepat &amp; pengelompokan kategori</h3>
+            <p>
+              Kelompokkan tulisanmu ke dalam Personal, Belajar, Pekerjaan, atau Ide.
+              Temukan kembali potongan kalimat lama lewat pencarian judul maupun isi secara langsung.
+            </p>
+          </article>
+
+          <article class="sketch-card sticky-note">
+            <div class="sketch-card-icon" aria-hidden="true">
+              <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M12 17v5" />
+                <path d="M9 3h6l-1 6 3 3v2H7v-2l3-3-1-6z" />
+              </svg>
+            </div>
+            <h3>Sematkan hal terpenting</h3>
+            <p>
+              Tempelkan catatan prioritas di urutan teratas supaya pengingat penting tidak pernah tertimbun catatan baru.
+            </p>
+          </article>
+        </div>
+
+        <div class="asymmetric-grid reverse">
+          <article class="sketch-card">
+            <div class="sketch-card-icon" aria-hidden="true">
+              <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+                <rect x="3" y="11" width="18" height="10" rx="2" />
+                <path d="M7 11V7a5 5 0 0 1 10 0v4" />
+              </svg>
+            </div>
+            <h3>Ruang pribadi milikmu sendiri</h3>
+            <p>
+              Setiap akun terisolasi penuh dengan sesi terproteksi sehingga hanya kamu yang dapat membuka, mengubah, atau menghapus catatanmu.
+            </p>
+          </article>
+
+          <article class="sketch-card">
+            <div class="sketch-card-icon" aria-hidden="true">
+              <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+                <rect x="2" y="3" width="8" height="7" rx="1.5" />
+                <rect x="14" y="3" width="8" height="7" rx="1.5" />
+                <rect x="8" y="14" width="8" height="7" rx="1.5" />
+                <path d="M6 10v2a2 2 0 0 0 2 2h8a2 2 0 0 0 2-2v-2" />
+              </svg>
+            </div>
+            <h3>Arsitektur terdistribusi yang andal</h3>
+            <p>
+              Didukung pemisahan Main Server dan Note Server melalui Synchronous JSON-RPC, Cache-Aside untuk pembacaan responsif, serta Retry Mechanism saat terjadi gangguan jaringan sementara.
+            </p>
+          </article>
+        </div>
+      </section>
+    </main>
+
+    <footer class="wrap footer">
+      <span>NoteMe — Aplikasi pengelolaan catatan pribadi berbasis web.</span>
+      <a href="#" data-api-docs>Dokumentasi API</a>
+    </footer>
+  </body>
 </html>
