@@ -170,7 +170,7 @@ $endpoints = [
             '200 OK — Detail catatan ditemukan dan dikembalikan.',
             '401 Unauthorized — Belum login.',
             '404 Not Found — Catatan tidak ada atau milik pengguna lain.',
-            '503 Service Unavailable — Note Server tidak tersedia setelah batas retry habis.'
+            '503 Service Unavailable — Note Server tidak tersedia.'
         ]
     ],
     [
@@ -180,24 +180,26 @@ $endpoints = [
         'path' => '/api/notes',
         'curl_path' => '/api/notes',
         'title' => 'Membuat catatan baru',
-        'description' => 'Membuat catatan baru melalui method RPC notes.create di Note Server dan menginvalidasi cache catatan milik pengguna tersebut.',
+        'description' => 'Membuat catatan baru melalui method RPC notes.create dengan jaminan At-Most-Once (Duplicate Filtering & Retention of Results menggunakan X-Request-Id) serta menginvalidasi cache pengguna.',
         'auth' => 'PHP Session + CSRF',
-        'headers' => ['Content-Type: application/json', 'Cookie: noteme_session=<session_id>', 'X-CSRF-Token: <csrf_token>'],
+        'headers' => ['Content-Type: application/json', 'Cookie: noteme_session=<session_id>', 'X-CSRF-Token: <csrf_token>', 'X-Request-Id: <client_seq_id> (opsional, deduplikasi At-Most-Once)'],
         'params' => [
             ['title', 'body', 'string', 'Wajib', '1–160 karakter', 'Judul catatan.'],
             ['content', 'body', 'string', 'Opsional', 'Maksimal 50.000 karakter', 'Isi lengkap catatan (default string kosong).'],
             ['category', 'body', 'string', 'Opsional', 'Maksimal 60 karakter', 'Nama kategori (default "Personal" jika kosong).']
         ],
-        'request_body' => '{"title":"Rencana Belajar Pekan Ini","content":"Pelajari alur Cache-Aside dan Retry Mechanism.","category":"Belajar"}',
-        'success_status' => '201 Created',
-        'success_response' => '{"success":true,"message":"Catatan dibuat.","data":{"id":11}}',
+        'request_body' => '{"title":"Rencana Belajar Pekan Ini","content":"Pelajari alur Cache-Aside dan Duplicate Filtering At-Most-Once.","category":"Belajar"}',
+        'success_status' => '201 Created (atau 200 OK bila duplikat tersaring)',
+        'success_response' => '{"success":true,"message":"Catatan dibuat.","data":{"id":11,"duplicate_filtered":false,"request_id":"nm-a1b2c3d4-seq-1"}}',
         'error_response' => '{"success":false,"error":{"code":"VALIDATION_ERROR","message":"Data catatan tidak valid"}}',
         'statuses' => [
-            '201 Created — Catatan berhasil disimpan dan cache user diinvalidasi.',
+            '201 Created — Catatan baru berhasil disimpan dan hasil disimpan di non-volatile RPC history.',
+            '200 OK — Request duplikat dengan X-Request-Id sama disaring (Duplicate Filtering) dan hasil tersimpan dikembalikan tanpa INSERT ulang.',
             '401 Unauthorized — Belum login.',
             '403 Forbidden — CSRF token tidak valid.',
-            '422 Unprocessable Entity — Judul kosong atau panjang field melebihi batas.',
-            '503 Service Unavailable — Note Server tidak dapat dihubungi (operasi tulis tidak di-retry buta).'
+            '409 Conflict — X-Request-Id yang sama dikirim ulang dengan payload parameter berbeda (REQUEST_ID_CONFLICT).',
+            '422 Unprocessable Entity — Judul kosong, panjang field melebihi batas, atau format X-Request-Id tidak valid.',
+            '503 Service Unavailable — Note Server tidak dapat dihubungi.'
         ]
     ],
     [
@@ -207,9 +209,9 @@ $endpoints = [
         'path' => '/api/notes/{id}',
         'curl_path' => '/api/notes/11',
         'title' => 'Memperbarui catatan milik pengguna',
-        'description' => 'Memperbarui judul, isi, dan kategori catatan melalui method RPC notes.update. Jika is_pinned tidak dikirim, status pin sebelumnya tetap dipertahankan.',
+        'description' => 'Memperbarui judul, isi, dan kategori catatan melalui method RPC notes.update dengan deduplikasi At-Most-Once (X-Request-Id). Jika is_pinned tidak dikirim, status pin sebelumnya tetap dipertahankan.',
         'auth' => 'PHP Session + CSRF',
-        'headers' => ['Content-Type: application/json', 'Cookie: noteme_session=<session_id>', 'X-CSRF-Token: <csrf_token>'],
+        'headers' => ['Content-Type: application/json', 'Cookie: noteme_session=<session_id>', 'X-CSRF-Token: <csrf_token>', 'X-Request-Id: <client_seq_id> (opsional)'],
         'params' => [
             ['id', 'path', 'integer', 'Wajib', 'Integer positif (>= 1)', 'ID catatan yang akan diubah.'],
             ['title', 'body', 'string', 'Wajib', '1–160 karakter', 'Judul catatan yang diperbarui.'],
@@ -237,9 +239,9 @@ $endpoints = [
         'path' => '/api/notes/{id}',
         'curl_path' => '/api/notes/11',
         'title' => 'Menghapus catatan milik pengguna',
-        'description' => 'Menghapus catatan milik pengguna melalui method RPC notes.delete dan menginvalidasi cache catatan pengguna.',
+        'description' => 'Menghapus catatan milik pengguna melalui method RPC notes.delete dengan Retention of Results (agar request duplikat mengembalikan hasil sukses tersimpan, bukan gagal 404) dan menginvalidasi cache catatan pengguna.',
         'auth' => 'PHP Session + CSRF',
-        'headers' => ['Cookie: noteme_session=<session_id>', 'X-CSRF-Token: <csrf_token>'],
+        'headers' => ['Cookie: noteme_session=<session_id>', 'X-CSRF-Token: <csrf_token>', 'X-Request-Id: <client_seq_id> (opsional)'],
         'params' => [
             ['id', 'path', 'integer', 'Wajib', 'Integer positif (>= 1)', 'ID catatan yang akan dihapus.']
         ],
@@ -262,9 +264,9 @@ $endpoints = [
         'path' => '/api/notes/{id}/pin',
         'curl_path' => '/api/notes/10/pin',
         'title' => 'Menyematkan atau melepas pin catatan',
-        'description' => 'Membalik (toggle) status is_pinned catatan milik pengguna melalui method RPC notes.togglePin dan menginvalidasi cache pengguna.',
+        'description' => 'Membalik (toggle) status is_pinned catatan milik pengguna melalui method RPC notes.togglePin sekali saja per X-Request-Id (At-Most-Once) dan menginvalidasi cache pengguna.',
         'auth' => 'PHP Session + CSRF',
-        'headers' => ['Cookie: noteme_session=<session_id>', 'X-CSRF-Token: <csrf_token>'],
+        'headers' => ['Cookie: noteme_session=<session_id>', 'X-CSRF-Token: <csrf_token>', 'X-Request-Id: <client_seq_id> (opsional)'],
         'params' => [
             ['id', 'path', 'integer', 'Wajib', 'Integer positif (>= 1)', 'ID catatan yang akan diubah status pin-nya.']
         ],
@@ -290,20 +292,21 @@ $errorCatalog = [
     ['404', 'NOT_FOUND', 'Endpoint atau ID catatan milik pengguna tidak ditemukan.'],
     ['405', 'METHOD_NOT_ALLOWED', 'Method HTTP tidak diizinkan pada path tersebut.'],
     ['409', 'EMAIL_EXISTS', 'Registrasi menggunakan alamat email yang sudah terdaftar.'],
+    ['409', 'REQUEST_ID_CONFLICT', 'Header X-Request-Id yang sama dikirim ulang dengan payload parameter berbeda.'],
     ['415', 'UNSUPPORTED_MEDIA_TYPE', 'Request ber-body tidak menggunakan Content-Type: application/json.'],
     ['422', 'VALIDATION_ERROR', 'Input gagal melewati validasi tipe data atau batas panjang karakter.'],
     ['422', 'CURRENT_PASSWORD_INVALID', 'Password saat ini salah ketika mencoba mengganti password profil.'],
     ['500', 'INTERNAL_ERROR / RPC_ERROR', 'Kesalahan internal server yang ditangani secara aman tanpa membocorkan stack trace.'],
-    ['503', 'NOTE_SERVICE_UNAVAILABLE', 'Komunikasi ke Note Server gagal setelah batas percobaan Retry Mechanism tercapai.']
+    ['503', 'NOTE_SERVICE_UNAVAILABLE', 'Komunikasi HTTP ke Note Server gagal setelah batas maksimal 3 percobaan Retry Mechanism tercapai.']
 ];
 
 $rpcMethods = [
     ['notes.list', 'user_id (int), q (string), category (string)', 'Mengambil daftar catatan user (memeriksa Cache-Aside terlebih dahulu, lalu MySQL saat MISS).', '{"notes":[...],"count":1,"cache":"MISS|HIT","user_id":12}'],
     ['notes.get', 'user_id (int), id (int)', 'Mengambil satu detail catatan milik user dengan Cache-Aside per item.', '{"note":{...},"cache":"MISS|HIT","user_id":12}'],
-    ['notes.create', 'user_id (int), title (string), content (string), category (string)', 'Menyimpan catatan baru ke MySQL dan menginvalidasi cache milik user tersebut.', '{"id":15}'],
-    ['notes.update', 'user_id (int), id (int), title (string), content (string), category (string), is_pinned? (bool)', 'Memperbarui catatan milik user (mempertahankan is_pinned bila tidak dikirim) dan menginvalidasi cache user.', '{"updated":true,"is_pinned":true}'],
-    ['notes.delete', 'user_id (int), id (int)', 'Menghapus catatan milik user dari MySQL dan menginvalidasi cache user.', '{"deleted":true}'],
-    ['notes.togglePin', 'user_id (int), id (int)', 'Membalik nilai is_pinned catatan milik user dan menginvalidasi cache user.', '{"is_pinned":true}']
+    ['notes.create', 'user_id (int), title (string), content (string), category (string)', 'Non-idempoten (At-Most-Once): menyaring request duplikat berdasarkan ID request, menyimpan catatan ke MySQL, menyimpan hasil di rpc-history, & menginvalidasi cache user.', '{"id":15,"duplicate_filtered":false,"request_id":"..."}'],
+    ['notes.update', 'user_id (int), id (int), title (string), content (string), category (string), is_pinned? (bool)', 'Non-idempoten (At-Most-Once): memperbarui catatan milik user (mempertahankan is_pinned bila tidak dikirim), menyimpan hasil di rpc-history, & menginvalidasi cache user.', '{"updated":true,"is_pinned":true,"duplicate_filtered":false,"request_id":"..."}'],
+    ['notes.delete', 'user_id (int), id (int)', 'Non-idempoten (At-Most-Once): menghapus catatan milik user, menyimpan hasil di rpc-history (agar duplikat tidak gagal 404), & menginvalidasi cache user.', '{"deleted":true,"duplicate_filtered":false,"request_id":"..."}'],
+    ['notes.togglePin', 'user_id (int), id (int)', 'Non-idempoten (At-Most-Once): membalik nilai is_pinned sekali saja untuk request ID yang sama & menginvalidasi cache user.', '{"is_pinned":true,"duplicate_filtered":false,"request_id":"..."}']
 ];
 ?>
 <!doctype html>
@@ -379,7 +382,9 @@ $rpcMethods = [
                     <dd>
                         Main Server hanya mengelola sesi/tabel <code>users</code> dan bertindak sebagai <strong>RPC Client</strong>.
                         Seluruh operasi CRUD catatan diteruskan secara sinkron melalui <strong>JSON-RPC 2.0 over HTTP</strong> ke <strong>Note Server</strong>
-                        (dengan <em>Retry Mechanism</em> maks. 3 percobaan di Main Server dan <em>Cache-Aside</em> file JSON TTL 60 detik di Note Server).
+                        dengan <em>Cache-Aside</em> file JSON (TTL 60 detik) serta <em>At-Most-Once RPC Fault Tolerance</em> yang menggabungkan
+                        <strong>Retry Mechanism</strong> (maks. 3 percobaan + timeout &amp; backoff di Main Server) dengan
+                        <strong>Duplicate Filtering &amp; Retention of Results</strong> (menggunakan <code>X-Request-Id</code> di Note Server).
                     </dd>
                     <dt>Envelope Response</dt>
                     <dd>
@@ -592,6 +597,7 @@ $rpcMethods = [
                     <li><code>-32602</code> (Invalid Params) — Parameter tidak valid (dipetakan Main Server menjadi HTTP <code>422</code>).</li>
                     <li><code>-32001</code> (Unauthorized) — Signature HMAC atau timestamp internal tidak valid (ditolak Note Server dengan HTTP <code>401</code>; dipetakan Main Server sebagai HTTP <code>500 RPC_ERROR</code>).</li>
                     <li><code>-32004</code> (Not Found) — Catatan tidak ditemukan atau bukan milik <code>user_id</code> terkait (dipetakan menjadi HTTP <code>404</code>).</li>
+                    <li><code>-32009</code> (Request ID Conflict) — Request ID yang sama digunakan kembali untuk parameter berbeda pada operasi non-idempoten (dipetakan menjadi HTTP <code>409</code>).</li>
                     <li><code>-32603</code> (Internal Error) — Kegagalan internal Note Server saat mengeksekusi operasi.</li>
                 </ul>
             </article>

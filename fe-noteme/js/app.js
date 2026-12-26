@@ -4,7 +4,8 @@ const state = {
   notes: [],
   allNotes: [],
   activeDetailNote: null,
-  pendingDeleteId: null
+  pendingDeleteId: null,
+  pendingDeleteReqId: null
 };
 let loadNotesSeq = 0;
 let detailSeq = 0;
@@ -405,6 +406,9 @@ function openEditor(note = null) {
   categoryInput.value = targetCategory;
   titleInput.focus();
 
+  let editorReqId = nextRequestId();
+  let lastPayloadJson = '';
+
   form.onsubmit = async event => {
     event.preventDefault();
     clearFormErrors(form);
@@ -422,6 +426,12 @@ function openEditor(note = null) {
       return;
     }
 
+    const payloadJson = JSON.stringify({ title, content, category });
+    if (lastPayloadJson && lastPayloadJson !== payloadJson) {
+      editorReqId = nextRequestId();
+    }
+    lastPayloadJson = payloadJson;
+
     const submitBtn = form.querySelector('button[type="submit"]');
     const originalText = submitBtn.textContent;
     submitBtn.disabled = true;
@@ -430,7 +440,8 @@ function openEditor(note = null) {
     try {
       await api(note ? '/api/notes/' + note.id : '/api/notes', {
         method: note ? 'PUT' : 'POST',
-        body: JSON.stringify({ title, content, category })
+        body: payloadJson,
+        requestId: editorReqId
       });
       modal.hidden = true;
       toast(note ? 'Catatan diperbarui.' : 'Catatan baru tersimpan.');
@@ -448,6 +459,7 @@ function askDeleteNote(id, title = '') {
   const modal = $('#confirm-modal');
   if (!modal) return;
   state.pendingDeleteId = id;
+  state.pendingDeleteReqId = nextRequestId();
   const targetName = $('#confirm-note-title');
   if (targetName) {
     targetName.textContent = title ? '“' + title + '”' : 'catatan ini';
@@ -457,6 +469,7 @@ function askDeleteNote(id, title = '') {
 
 async function confirmDeleteNote() {
   const id = state.pendingDeleteId;
+  const reqId = state.pendingDeleteReqId;
   const modal = $('#confirm-modal');
   const confirmBtn = $('#confirm-delete-btn');
   if (!id) return;
@@ -464,9 +477,10 @@ async function confirmDeleteNote() {
   confirmBtn.disabled = true;
   confirmBtn.textContent = 'Menghapus…';
   try {
-    await api('/api/notes/' + id, { method: 'DELETE' });
+    await api('/api/notes/' + id, { method: 'DELETE', requestId: reqId });
     if (modal) modal.hidden = true;
     state.pendingDeleteId = null;
+    state.pendingDeleteReqId = null;
     toast('Catatan dihapus.');
     await refreshNotes(true);
   } catch (error) {

@@ -1,6 +1,6 @@
 # NoteMe
 
-**Judul Akademik:** *Aplikasi Pengelolaan Catatan Berbasis Web dengan Penerapan RPC, Caching, dan Fault Tolerance*
+**Judul Akademik:** *Aplikasi Pengelolaan Catatan Berbasis Web dengan Penerapan Synchronous RPC, Cache-Aside, dan Duplicate Filtering (At-Most-Once RPC)*
 
 NoteMe adalah aplikasi web pengelolaan catatan pribadi bergaya buku sketsa (*Hand-Drawn Sketch-Note*) yang dibangun **100% Native** menggunakan **HTML5, CSS3, JavaScript Vanilla, PHP Native, dan MySQL (MySQLi)** tanpa framework, package manager, CDN, maupun library pihak ketiga.
 
@@ -11,49 +11,49 @@ NoteMe adalah aplikasi web pengelolaan catatan pribadi bergaya buku sketsa (*Han
 Source code dipisahkan secara tegas menjadi dua folder utama (`fe-noteme/` dan `be-noteme/`) dan dijalankan sebagai **tiga proses terpisah**:
 
 ```text
-+-------------------------------+
-| Browser — Frontend Statis     |  HTML5, CSS3, Vanilla JS
-| fe-noteme/ (127.0.0.1:5500)   |  Fetch API + credentials: "include"
-+---------------+---------------+
-                |
-                |  REST API over HTTP/JSON (Session Cookie + X-CSRF-Token)
-                v
-+---------------+---------------+
-| Main Server (PHP Native)      |  Auth/Session, CSRF, CORS, Manual Docs (/docs/api)
-| be-noteme/main-server (:8000) |  RPC Client + Retry Mechanism (maks. 3 percobaan)
-+---------------+---------------+
-                |
-                |  Synchronous JSON-RPC 2.0 over HTTP (HMAC-SHA256 + Timestamp)
-                v
-+---------------+---------------+
-| Note Server (PHP Native)      |  JSON-RPC Server, Validasi Ownership user_id
-| be-noteme/note-server (:8001) |  Cache-Aside File JSON (TTL 60s) + MySQLi Notes
-+-------+---------------+-------+
-        |               |
-        v               v
-+-------+-------+ +-----+--------------------+
-| Cache JSON    | | MySQL Database (InnoDB)  |
-| storage/cache | | users & notes (utf8mb4)  |
-+---------------+ +--------------------------+
++-----------------------------------+
+| Browser — Frontend Statis         |  HTML5, CSS3, Vanilla JS
+| fe-noteme/ (127.0.0.1:5500)       |  Fetch API + Cookie + CSRF + X-Request-Id (Seq)
++-----------------+-----------------+
+                  |
+                  |  REST API over HTTP/JSON
+                  v
++-----------------+-----------------+
+| Main Server (PHP Native)          |  Auth/Session, CSRF, CORS, Manual Docs (/docs/api)
+| be-noteme/main-server (:8000)     |  Synchronous JSON-RPC Client + Retry (Max 3x)
++-----------------+-----------------+
+                  |
+                  |  Synchronous JSON-RPC 2.0 over HTTP (HMAC-SHA256 + Timestamp)
+                  v
++-----------------+-----------------+
+| Note Server (PHP Native)          |  JSON-RPC Server, Validasi Ownership user_id
+| be-noteme/note-server (:8001)     |  Cache-Aside + Duplicate Filtering & Result Retention
++-----+-----------+-----------+-----+
+      |                       |
+      v                       v
++-----+---------------+ +-----+--------------------+
+| storage/cache &     | | MySQL Database (InnoDB)  |
+| storage/rpc-history | | users & notes (utf8mb4)  |
++---------------------+ +--------------------------+
 ```
 
-- **Frontend (`fe-noteme/`)** hanya berkomunikasi dengan REST API pada **Main Server**; tidak pernah mengakses MySQL maupun Note Server secara langsung.
-- **Main Server (`be-noteme/main-server/`)** menangani autentikasi tabel `users`, session, CSRF, CORS, halaman dokumentasi manual `GET /docs/api`, dan meneruskan seluruh operasi catatan ke Note Server.
-- **Note Server (`be-noteme/note-server/`)** memverifikasi signature internal HMAC-SHA256 dari Main Server, mengelola cache file JSON, serta mengeksekusi query prepared statement MySQLi pada tabel `notes`.
+- **Frontend (`fe-noteme/`)** hanya berkomunikasi dengan REST API pada **Main Server** dan membubuhkan nomor urut request monotonik (`X-Request-Id: nm-<clientId>-seq-<N>`) pada setiap operasi tulis catatan.
+- **Main Server (`be-noteme/main-server/`)** menangani autentikasi tabel `users`, session, CSRF, CORS, halaman dokumentasi manual `GET /docs/api`, dan meneruskan seluruh operasi catatan ke Note Server secara sinkron.
+- **Note Server (`be-noteme/note-server/`)** memverifikasi signature internal HMAC-SHA256 dari Main Server, menyaring request tulis duplikat menggunakan riwayat hasil non-volatil (*At-Most-Once RPC*), mengelola *Cache-Aside* file JSON untuk operasi baca, serta mengeksekusi query MySQLi prepared statement pada tabel `notes`.
 
 ---
 
 ## 2. Tiga Subtopik Sistem Terdistribusi yang Diterapkan
 
-Proyek ini menerapkan **tepat tiga subtopik** sesuai rancangan akademik:
+Proyek ini menerapkan **tepat tiga subtopik** Sistem Terdistribusi:
 
 | No. | Ranah Materi | Subtopik Terpilih | Implementasi pada NoteMe |
 |---:|---|---|---|
 | 1 | **RPC** | **Synchronous RPC (Request-Response)** | Main Server memanggil `POST /rpc` pada Note Server menggunakan JSON-RPC 2.0 melalui HTTP cURL dan menunggu hasil sebelum menyelesaikan respons REST ke browser. |
 | 2 | **Caching** | **Cache-Aside Pattern** | Note Server memeriksa file cache JSON di `be-noteme/storage/cache/` terlebih dahulu (`HIT`); saat tidak ada/kedaluwarsa (`MISS`), membaca MySQL lalu menyimpan hasilnya dengan TTL 60 detik, serta melakukan invalidasi khusus milik user terkait saat mutasi. |
-| 3 | **Fault Tolerance** | **Retry Mechanism** | Main Server menetapkan timeout koneksi/respons dan mengulang request pembacaan RPC yang mengalami kegagalan jaringan sementara/HTTP `502`/`503`/`504` maksimal 3 percobaan total dengan backoff, lalu mengembalikan HTTP `503` terkontrol tanpa fallback cache. |
+| 3 | **Fault Tolerance / RPC Reliability** | **At-Most-Once RPC (*Retry Request + Duplicate Filtering & Retention of Results*)** | Main Server melakukan *retransmit/retry* maksimal 3 percobaan dengan timeout & backoff menggunakan ID request yang sama (`X-Request-Id`), sementara Note Server menyaring request tulis duplikat dan mengembalikan hasil tersimpan dari `be-noteme/storage/rpc-history/` tanpa eksekusi ulang ke MySQL. |
 
-> Detail pendukung seperti JSON encoding/decoding, signature HMAC-SHA256, TTL, invalidasi cache, timeout, dan logging merupakan mekanisme teknis pendukung dari ketiga subtopik di atas, bukan subtopik tambahan.
+> Detail pendukung seperti JSON marshalling (`json_encode`/`json_decode`), signature HMAC-SHA256, TTL, invalidasi cache, file locking (`LOCK_EX`/`flock`), timeout socket, dan logging merupakan mekanisme teknis pendukung dari ketiga subtopik di atas, bukan subtopik tambahan.
 
 ---
 
@@ -67,6 +67,7 @@ NoteMe/
 ├── TASK.md
 ├── task2.md
 ├── task3.md
+├── task4.md
 ├── .gitignore
 │
 ├── fe-noteme/                       # FRONTEND (HTML5, CSS3, Vanilla JS)
@@ -81,7 +82,7 @@ NoteMe/
 │   │   └── api-docs.css             # Styling halaman dokumentasi API manual
 │   └── js/
 │       ├── config.js                # Konfigurasi tunggal API_BASE_URL & FRONTEND_ASSET_BASE_URL
-│       ├── api.js                   # Wrapper Fetch API (credentials include + CSRF)
+│       ├── api.js                   # Wrapper Fetch API (Cookie, CSRF, & monotonic X-Request-Id)
 │       ├── auth.js                  # Modul validasi login/register, session guard, logout
 │       ├── app.js                   # Logika dashboard, CRUD catatan, detail modal, skeleton, profil
 │       └── api-docs.js              # Filter pencarian endpoint & tombol salin kode dokumentasi API
@@ -93,7 +94,7 @@ NoteMe/
     │   ├── public/
     │   │   └── index.php            # Front controller REST API & route GET /docs/api
     │   └── src/
-    │       ├── helpers.php          # DB users, session, CSRF, RPC client + Retry Mechanism
+    │       ├── helpers.php          # DB users, session, CSRF, X-Request-Id validator, RPC client
     │       └── api_docs.php         # Renderer HTML dokumentasi API manual
     ├── note-server/
     │   ├── config/
@@ -102,13 +103,15 @@ NoteMe/
     │   │   └── index.php            # Endpoint internal POST /rpc
     │   └── src/
     │       ├── helpers.php          # Konfigurasi, MySQLi Note Server, logger, error JSON-RPC
-    │       ├── rpc_dispatcher.php   # Verifikasi HMAC-SHA256 + validasi protokol JSON-RPC 2.0
+    │       ├── rpc_dispatcher.php   # Verifikasi HMAC-SHA256 + routing idempoten vs At-Most-Once
+    │       ├── dedup.php            # Duplicate Filtering & Retention of Results (rpc-history)
     │       ├── note_service.php     # Implementasi 6 method RPC & pembatasan ownership user_id
     │       └── cache.php            # Implementasi Cache-Aside file JSON + invalidasi per user
     ├── database/
     │   └── noteme.sql               # Skema database MySQL (users & notes)
     ├── storage/
-    │   ├── cache/                   # File JSON cache (di luar document root)
+    │   ├── cache/                   # File JSON Cache-Aside (di luar document root)
+    │   ├── rpc-history/             # File JSON Retention of Results At-Most-Once (di luar document root)
     │   ├── logs/                    # main.log & note.log (di luar document root)
     │   └── sessions/                # Penyimpanan session PHP lokal
     └── docs/
@@ -125,29 +128,33 @@ NoteMe/
 - **MySQL / MariaDB** (InnoDB, `utf8mb4`).
 
 ### Langkah Instalasi
-1. **Buat Database:** Impor `be-noteme/database/noteme.sql` menggunakan phpMyAdmin atau perintah CLI:
-   ```sh
-   mysql -u root < be-noteme/database/noteme.sql
-   ```
+1. **Buat Database:** Impor `be-noteme/database/noteme.sql`:
+   - **PowerShell (Windows):**
+     ```powershell
+     mysql -h 127.0.0.1 -u root -e "source be-noteme/database/noteme.sql"
+     ```
+   - **CMD / Bash:**
+     ```sh
+     mysql -u root < be-noteme/database/noteme.sql
+     ```
 2. **Siapkan Konfigurasi Backend:**
    - Salin `be-noteme/main-server/config/config.example.php` menjadi `be-noteme/main-server/config/config.local.php`.
    - Salin `be-noteme/note-server/config/config.example.php` menjadi `be-noteme/note-server/config/config.local.php`.
-   - Sesuaikan kredensial MySQL (`db_host`, `db_name`, `db_user`, `db_password`) dan isi `rpc_secret` dengan **string rahasia acak yang sama** pada kedua file tersebut.
-   - Pastikan `fe-noteme/js/config.js` mengarah ke `API_BASE_URL: 'http://127.0.0.1:8000'` dan `FRONTEND_ASSET_BASE_URL: 'http://127.0.0.1:5500'`.
+   - Isi kredensial MySQL dan pastikan nilai `rpc_secret` berupa **string rahasia acak yang sama** pada kedua file tersebut.
 3. **Jalankan Tiga Proses Server** pada tiga terminal terpisah dari root `NoteMe/`:
 
    **Terminal 1 — Frontend Statis:**
-   ```sh
+   ```powershell
    php -S 127.0.0.1:5500 -t fe-noteme
    ```
 
    **Terminal 2 — Main Server:**
-   ```sh
+   ```powershell
    php -S 127.0.0.1:8000 -t be-noteme/main-server/public be-noteme/main-server/public/index.php
    ```
 
    **Terminal 3 — Note Server:**
-   ```sh
+   ```powershell
    php -S 127.0.0.1:8001 -t be-noteme/note-server/public be-noteme/note-server/public/index.php
    ```
 
@@ -155,8 +162,6 @@ NoteMe/
    - Aplikasi Web NoteMe: `http://127.0.0.1:5500`
    - Dokumentasi API Manual Backend: `http://127.0.0.1:8000/docs/api`
    - Endpoint Internal Note Server: `http://127.0.0.1:8001/rpc` *(hanya diakses oleh Main Server)*
-
-> Catatan: Menjalankan dua server backend pada port berbeda (`:8000` dan `:8001`) di satu komputer memisahkan proses layanan untuk pengembangan/demo lokal. Apabila diperlukan penempatan pada dua mesin fisik berbeda, cukup ubah `note_server_url` pada konfigurasi Main Server tanpa mengubah logika bisnis.
 
 ---
 
@@ -171,31 +176,17 @@ NoteMe/
 | `POST` | `/api/logout` | Session + CSRF | Mengakhiri session aktif | `200`, `401`, `403` |
 | `GET` | `/api/me` | Session | Mengambil profil pengguna aktif & `csrf_token` | `200`, `401` |
 | `PUT` | `/api/me` | Session + CSRF | Memperbarui nama tampilan & opsional password | `200`, `401`, `403`, `422` |
-| `GET` | `/api/notes` | Session | Daftar catatan (`?q=&category=`) | `200`, `401`, `503` |
-| `GET` | `/api/notes/{id}` | Session | Detail satu catatan milik pengguna | `200`, `401`, `404`, `503` |
-| `POST` | `/api/notes` | Session + CSRF | Membuat catatan baru | `201`, `401`, `403`, `422`, `503` |
-| `PUT` | `/api/notes/{id}` | Session + CSRF | Memperbarui catatan milik pengguna | `200`, `401`, `403`, `404`, `422`, `503` |
-| `DELETE` | `/api/notes/{id}` | Session + CSRF | Menghapus catatan milik pengguna | `200`, `401`, `403`, `404`, `503` |
-| `POST` | `/api/notes/{id}/pin` | Session + CSRF | Menyematkan / melepas pin catatan | `200`, `401`, `403`, `404`, `503` |
+| `GET` | `/api/notes` | Session | Daftar catatan (`?q=&category=`, Cache-Aside) | `200`, `401`, `422`, `503` |
+| `GET` | `/api/notes/{id}` | Session | Detail satu catatan milik pengguna (Cache-Aside) | `200`, `401`, `404`, `503` |
+| `POST` | `/api/notes` | Session + CSRF | Membuat catatan baru (At-Most-Once `X-Request-Id`) | `201`, `200`, `401`, `403`, `409`, `422`, `503` |
+| `PUT` | `/api/notes/{id}` | Session + CSRF | Memperbarui catatan milik pengguna (At-Most-Once) | `200`, `401`, `403`, `404`, `409`, `422`, `503` |
+| `DELETE` | `/api/notes/{id}` | Session + CSRF | Menghapus catatan milik pengguna (At-Most-Once) | `200`, `401`, `403`, `404`, `409`, `503` |
+| `POST` | `/api/notes/{id}/pin` | Session + CSRF | Menyematkan / melepas pin catatan (At-Most-Once) | `200`, `401`, `403`, `404`, `409`, `503` |
 | `GET` | `/docs/api` | Tidak | Halaman HTML dokumentasi API manual | `200` |
 
 ### Method Internal JSON-RPC 2.0 (Note Server `:8001/rpc`)
 
-- `notes.list` (`user_id`, `q`, `category`)
-- `notes.get` (`user_id`, `id`)
-- `notes.create` (`user_id`, `title`, `content`, `category`)
-- `notes.update` (`user_id`, `id`, `title`, `content`, `category`, opsional `is_pinned`)
-- `notes.delete` (`user_id`, `id`)
-- `notes.togglePin` (`user_id`, `id`)
+- **Idempoten (Cache-Aside):** `notes.list` (`user_id`, `q`, `category`), `notes.get` (`user_id`, `id`)
+- **Non-Idempoten (At-Most-Once Duplicate Filtering & Result Retention):** `notes.create`, `notes.update`, `notes.delete`, `notes.togglePin`
 
-Detail parameter, header, contoh JSON request/response, serta contoh perintah `curl` selengkapnya dapat dibaca di [`be-noteme/docs/API.md`](be-noteme/docs/API.md) dan halaman `GET /docs/api`.
-
----
-
-## 6. Pengujian & Skenario Demonstrasi
-
-Ikuti panduan langkah demi langkah pada [`be-noteme/docs/DEMO-TESTING.md`](be-noteme/docs/DEMO-TESTING.md) untuk mendemonstrasikan:
-1. **Synchronous RPC** antara Main Server dan Note Server beserta penolakan akses tanpa HMAC signature.
-2. **Cache-Aside** (`cache MISS`, `cache HIT`, TTL 60 detik, dan `cache INVALIDATE` terisolasi per user pada `be-noteme/storage/logs/note.log`).
-3. **Retry Mechanism** (mematikan Note Server, mengamati maksimal 3 percobaan pada `be-noteme/storage/logs/main.log`, respons HTTP `503` terkontrol, serta pemulihan otomatis saat Note Server dinyalakan kembali).
-4. **Isolasi Ownership Dua Akun** (Akun B ditolak `404` ketika mengakses ID catatan Akun A).
+Detail lengkap dapat dibaca di [`be-noteme/docs/API.md`](be-noteme/docs/API.md) dan [`be-noteme/docs/DEMO-TESTING.md`](be-noteme/docs/DEMO-TESTING.md).

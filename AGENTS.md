@@ -18,7 +18,7 @@ Persyaratan utama proyek:
 - Komunikasi browser ke backend: **REST API berbasis HTTP/JSON**.
 - Komunikasi antarlayanan: **JSON-RPC 2.0 melalui HTTP**.
 - Arsitektur: **Main Server + Note Server** sebagai dua proses layanan yang terpisah.
-- Tepat **3 subtopik Sistem Terdistribusi** yang dipilih untuk proyek ini: **Synchronous RPC** (ranah RPC), **Cache-Aside** (ranah Caching), dan **Retry Mechanism** (ranah Fault Tolerance). Tidak boleh memperluasnya menjadi subtopik pilihan keempat.
+- Tepat **3 subtopik Sistem Terdistribusi** yang dipilih untuk proyek ini: **Synchronous RPC** (ranah RPC), **Cache-Aside** (ranah Caching), dan **At-Most-Once RPC Fault Tolerance (*Retry Mechanism + Duplicate Filtering & Retention of Results*)** (ranah Fault Tolerance / RPC Reliability). Tidak boleh memperluasnya menjadi subtopik pilihan keempat.
 - **Dilarang menggunakan framework maupun library pihak ketiga.**
 
 Jangan menambah, mengganti, atau memperluas tiga subtopik pilihan tersebut tanpa instruksi langsung dari pengguna. Detail implementasi pendukung tidak dihitung sebagai subtopik tambahan.
@@ -143,7 +143,7 @@ Tanggung jawab Main Server:
 - Memvalidasi dan mengotorisasi setiap request yang masuk dari frontend.
 - Menjadi perantara komunikasi antara frontend dan Note Server.
 - Mengirim permintaan internal ke Note Server menggunakan JSON-RPC 2.0.
-- Menangani timeout dan Retry Mechanism yang aman. Jangan menambahkan strategi Fault Tolerance lain di luar Retry Mechanism.
+- Meneruskan header identitas request (`X-Request-Id`) ke `id` JSON-RPC serta menangani timeout dan Retry Mechanism (maks. 3 percobaan dengan ID request yang sama) yang berpasangan dengan Duplicate Filtering & Retention of Results di Note Server untuk jaminan *At-Most-Once RPC*.
 - Mengelola akses ke tabel `users` untuk autentikasi jika diperlukan.
 - Tidak melakukan operasi CRUD catatan secara langsung dengan melewati Note Server.
 - Tidak menyajikan source code frontend; frontend tetap berada dan dikelola di `fe-noteme/`.
@@ -219,11 +219,11 @@ Alur tersebut berlaku juga untuk operasi tulis; Main Server tidak boleh melewati
 |---:|---|---|---|
 | 1 | RPC | **Synchronous RPC (Request-Response)** | Main Server mengirim permintaan ke Note Server dan menunggu hasil sebelum mengirim respons REST ke frontend. |
 | 2 | Caching | **Cache-Aside Pattern** | Note Server memeriksa cache lebih dahulu; jika tidak ada/expired, baca MySQL lalu simpan hasil ke cache. |
-| 3 | Fault Tolerance | **Retry Mechanism** | Main Server mengulangi request RPC secara terbatas ketika terjadi kegagalan komunikasi sementara. |
+| 3 | Fault Tolerance / RPC Reliability | **At-Most-Once RPC (*Retry + Duplicate Filtering & Retention of Results*)** | Main Server me-retry kegagalan komunikasi sementara maks. 3x memakai ID request tetap, sementara Note Server menyaring pesan operasi tulis duplikat dan mengembalikan hasil tersimpan dari *non-volatile RPC history* tanpa eksekusi ulang. |
 
-**Jangan salah menghitung jumlah subtopik:** tiga baris pada tabel di atas adalah keseluruhan pilihan subtopik proyek. Jangan memilih atau mengimplementasikan Client Stub, Server Stub, Marshalling, Unmarshalling, Asynchronous RPC, Write-Through Cache, Write-Behind Cache, Circuit Breaker, Failover, Replication, atau Load Balancing sebagai subtopik pilihan tambahan.
+**Jangan salah menghitung jumlah subtopik:** tiga baris pada tabel di atas adalah keseluruhan pilihan subtopik proyek. Jangan memilih atau mengimplementasikan Asynchronous RPC, Write-Through Cache, Write-Behind Cache, Circuit Breaker, Failover, Replication, atau Load Balancing sebagai subtopik pilihan tambahan.
 
-Beberapa mekanisme teknis tetap diperlukan agar tiga subtopik terpilih dapat bekerja. Contohnya JSON encoding/decoding untuk mengirim pesan RPC, TTL dan invalidasi untuk menjaga Cache-Aside, serta timeout dan logging untuk mendukung Retry Mechanism. Mekanisme tersebut adalah detail implementasi dari subtopik terpilih, **bukan subtopik keempat, kelima, atau seterusnya**.
+Beberapa mekanisme teknis tetap diperlukan agar tiga subtopik terpilih dapat bekerja. Contohnya JSON encoding/decoding untuk mengirim pesan RPC, TTL dan invalidasi untuk menjaga Cache-Aside, serta nomor urut `X-Request-Id`, file locking, dan penyimpanan riwayat hasil untuk mendukung Duplicate Filtering & Retention of Results. Mekanisme tersebut adalah detail implementasi dari subtopik terpilih, **bukan subtopik keempat, kelima, atau seterusnya**.
 
 ### 6.1 Subtopik 1 — Synchronous RPC (Request-Response)
 
@@ -301,39 +301,33 @@ Perilaku yang harus dapat dibuktikan:
 - Setelah data berubah, cache terkait dihapus/diinvalidasi sehingga pembacaan berikutnya mengambil data terbaru dari MySQL.
 - Setelah TTL habis, data diambil kembali dari MySQL.
 
-### 6.3 Subtopik 3 — Retry Mechanism
+### 6.3 Subtopik 3 — Duplicate Filtering & Retention of Results (*At-Most-Once RPC Semantics*)
 
-Untuk ranah Fault Tolerance, terapkan **satu strategi saja, yaitu Retry Mechanism** pada komunikasi Main Server ke Note Server. Jangan menambahkan strategi Fault Tolerance lain seperti Circuit Breaker, Failover, Replication, Load Balancing, atau fallback ke cache.
+Untuk ranah Fault Tolerance / keandalan RPC, terapkan **Duplicate Filtering & Retention of Results** pada Note Server sesuai konsep *At-Most-Once Call Semantics* (tanpa menerapkan Retry Mechanism, Circuit Breaker, Failover, Replication, atau Load Balancing).
 
 Ketentuan implementasi:
 
-- Atur timeout koneksi dan timeout respons agar request tidak menunggu tanpa batas. Timeout merupakan pengaman bagi Retry Mechanism, bukan subtopik tambahan.
-- Retry hanya untuk kegagalan komunikasi sementara seperti connection error, timeout, atau respons HTTP 502/503/504.
-- Batas awal maksimal **3 percobaan total**, termasuk percobaan pertama.
-- Gunakan jeda/backoff singkat yang dapat dikonfigurasi.
-- Jangan retry untuk kesalahan validasi, autentikasi, otorisasi, method tidak dikenal, atau kesalahan bisnis yang tidak akan membaik dengan pengulangan.
-- Setelah seluruh percobaan gagal, hentikan proses dan kembalikan error layanan yang terkontrol, misalnya HTTP 503 dari REST API Main Server.
-- Jangan menggunakan cache lama sebagai fallback ketika Note Server mati. Cache berada di Note Server sehingga tidak tersedia saat proses Note Server berhenti.
-- Untuk operasi tulis, jangan mengulang request secara membabi buta. Hindari duplikasi operasi; bila retry operasi tulis memang diperlukan, gunakan idempotency key/request ID dan deduplikasi di Note Server. Jika mekanisme tersebut belum tersedia, jangan retry operasi tulis setelah hasil eksekusinya tidak pasti.
-- Catat jumlah percobaan dan jenis kegagalan secara aman tanpa menyimpan password, isi catatan, session ID, secret, atau data sensitif.
-- Jangan mengimplementasikan Circuit Breaker, Failover, Replication, Load Balancing, atau mekanisme Fault Tolerance lain sebagai subtopik tambahan.
+- Bedakan operasi **idempoten** (`notes.list`, `notes.get`) dari operasi **non-idempoten** (`notes.create`, `notes.update`, `notes.delete`, `notes.togglePin`).
+- Frontend mengirim header `X-Request-Id` berisi nomor urut monotonik per sesi klien (misalnya `nm-<clientId>-seq-<N>`), yang diteruskan Main Server sebagai `id` pada request JSON-RPC 2.0.
+- Untuk operasi non-idempoten, Note Server memeriksa apakah `(user_id, method, request_id)` sudah pernah dieksekusi sebelumnya di penyimpanan riwayat non-volatil (`be-noteme/storage/rpc-history/`).
+- Jika belum pernah dieksekusi: jalankan operasi database, simpan hasil output secara atomik (`.tmp` + `LOCK_EX` + `rename()`) ke riwayat non-volatil dengan masa simpan (TTL, mis. 300 detik), lalu kembalikan hasil dengan `"duplicate_filtered": false`.
+- Jika request duplikat diterima dengan parameter yang sama: **saring duplikat (*Duplicate Filtering*)**, jangan eksekusi ulang query tulis ke MySQL, dan **kembalikan hasil yang telah disimpan (*Retention of Results*)** dengan `"duplicate_filtered": true`.
+- Jika `X-Request-Id` yang sama dikirim ulang dengan payload parameter yang berbeda: tolak secara aman dengan konflik HTTP `409` (`REQUEST_ID_CONFLICT`).
+- Ruang kunci deduplikasi wajib diisolasi berdasarkan `user_id` dan tidak boleh menyimpan password, token, session ID, secret, atau isi catatan sensitif dalam teks biasa.
 
 Skenario demonstrasi:
 
-1. Jalankan Main Server dan Note Server.
-2. Pastikan request RPC normal berhasil.
-3. Hentikan Note Server.
-4. Kirim request dari frontend melalui Main Server.
-5. Tunjukkan timeout dan jumlah retry melalui log Main Server.
-6. Setelah batas percobaan tercapai, pastikan Main Server mengembalikan error terkontrol dan aplikasi tidak crash.
-7. Pastikan operasi tulis yang gagal tidak dilaporkan berhasil.
-8. Jalankan kembali Note Server dan buktikan request normal pulih.
+1. Jalankan Frontend, Main Server, dan Note Server.
+2. Buat atau sematkan catatan dari frontend sambil mengamati header `X-Request-Id` di DevTools Network.
+3. Tunjukkan hasil pertama (`"duplicate_filtered": false`) serta file riwayat di `be-noteme/storage/rpc-history/` dan log `dedup RETAIN` pada `note.log`.
+4. Kirim ulang request yang persis sama (misalnya *Copy as fetch* di DevTools Console atau `curl` dengan `X-Request-Id` yang sama).
+5. Tunjukkan respons mengembalikan hasil tersimpan (`"duplicate_filtered": true`), log `dedup DUPLICATE_FILTERED` pada `note.log`, dan data di MySQL terbukti tidak terduplikasi (*At-Most-Once*).
 
 ### 6.4 Batas ruang lingkup tiga subtopik
 
 Untuk menjaga kepatuhan terhadap instruksi tugas dosen:
 
-- Jumlah pilihan subtopik tetap **tepat tiga**: Synchronous RPC, Cache-Aside, dan Retry Mechanism.
+- Jumlah pilihan subtopik tetap **tepat tiga**: Synchronous RPC, Cache-Aside, dan Duplicate Filtering & Retention of Results (*At-Most-Once RPC*).
 - Jangan menambahkan subtopik pilihan lain di laporan, kode, dokumentasi, atau materi demo tanpa persetujuan pengguna.
 - Detail teknis pendukung boleh digunakan seperlunya, tetapi jelaskan sebagai bagian dari implementasi salah satu dari tiga subtopik terpilih.
 - Jangan menyatakan JSON-RPC, TTL, cache invalidation, timeout, logging, atau error response sebagai pilihan subtopik terpisah.
@@ -754,21 +748,20 @@ Jangan menyatakan proyek selesai sebelum pengujian penting di bawah ini dilakuka
 - Setelah TTL habis, data diambil ulang dari MySQL.
 - File cache tidak dapat diakses langsung melalui browser.
 
-### 13.5 Fault Tolerance
+### 13.5 Fault Tolerance (Duplicate Filtering & Retention of Results)
 
-- Timeout terjadi ketika Note Server tidak merespons.
-- Retry Mechanism berjalan sesuai batas yang ditentukan dan tidak berlangsung tanpa akhir.
-- Kesalahan validasi tidak di-retry.
-- Setelah retry habis, Main Server mengembalikan error terkontrol dan tidak mengambil cache Note Server sebagai fallback.
-- Operasi tulis yang gagal tidak dilaporkan berhasil.
-- Setelah Note Server aktif kembali, request normal berhasil lagi.
+- Operasi non-idempoten (`create`, `update`, `delete`, `togglePin`) menyimpan hasil eksekusi pertama di `be-noteme/storage/rpc-history/`.
+- Pengiriman ulang request dengan `X-Request-Id` dan payload sama disaring oleh Note Server (`"duplicate_filtered": true`) tanpa mengeksekusi perubahan database dua kali.
+- Penggunaan ulang `X-Request-Id` yang sama dengan payload berbeda ditolak dengan HTTP `409 Conflict`.
+- Riwayat deduplikasi terisolasi antar-pengguna (`user_id`).
+- Ketika Note Server mati, Main Server mengembalikan error terkontrol HTTP `503` dalam batas timeout tanpa crash.
 
 ### 13.6 Pemeriksaan kode
 
 - Jalankan `php -l` untuk file PHP yang dibuat/diubah.
 - Periksa console browser untuk error JavaScript.
 - Periksa request/response API melalui browser DevTools atau `curl`.
-- Periksa log Main Server dan Note Server untuk membuktikan Synchronous RPC, Cache HIT/MISS pada Cache-Aside, serta Retry Mechanism ketika Note Server tidak tersedia.
+- Periksa log Main Server dan Note Server untuk membuktikan Synchronous RPC, Cache HIT/MISS pada Cache-Aside, serta `dedup RETAIN` / `dedup DUPLICATE_FILTERED` pada Duplicate Filtering & Retention of Results.
 - Uji tampilan pada ukuran desktop dan mobile sesuai `DESIGN.md`.
 
 Jika pengujian tidak dapat dijalankan karena lingkungan tidak tersedia, sebutkan secara eksplisit apa yang belum diuji. Jangan mengarang hasil.
@@ -784,7 +777,7 @@ Buat atau perbarui `README.md` yang menjelaskan:
 - Teknologi yang digunakan dan penegasan bahwa aplikasi dibuat Native tanpa framework.
 - Arsitektur Main Server dan Note Server.
 - Diagram/alur komunikasi REST API dan JSON-RPC.
-- Penjelasan penerapan tepat tiga subtopik pilihan: Synchronous RPC, Cache-Aside, dan Retry Mechanism.
+- Penjelasan penerapan tepat tiga subtopik pilihan: Synchronous RPC, Cache-Aside, dan Duplicate Filtering & Retention of Results (*At-Most-Once RPC*).
 - Struktur direktori yang memisahkan `fe-noteme/` (HTML/CSS/JavaScript) dan `be-noteme/` (PHP/MySQL).
 - Peran Main Server dan Note Server di dalam `be-noteme/`.
 - Persyaratan instalasi dan konfigurasi frontend, Main Server, dan Note Server.
@@ -793,9 +786,9 @@ Buat atau perbarui `README.md` yang menjelaskan:
 - Penjelasan bahwa halaman dokumentasi manual backend tersedia pada `GET /docs/api` tanpa Scramble/Swagger UI/library pihak ketiga.
 - Dokumentasi method JSON-RPC internal, contoh request/response, dan batasan akses Main Server → Note Server.
 - Contoh request/response JSON-RPC.
-- Skenario pengujian dan cara mendemonstrasikan tepat tiga subtopik pilihan: Synchronous RPC, Cache-Aside, dan Retry Mechanism.
+- Skenario pengujian dan cara mendemonstrasikan tepat tiga subtopik pilihan: Synchronous RPC, Cache-Aside, dan Duplicate Filtering & Retention of Results (*At-Most-Once RPC*).
 
-Buat `be-noteme/docs/DEMO-TESTING.md` berisi langkah demo berurutan untuk tepat tiga subtopik: menunjukkan Synchronous RPC request-response, Cache-Aside melalui Cache HIT/MISS dan invalidasi, serta Retry Mechanism dengan mematikan Note Server dan mengamati percobaan ulang sampai error terkontrol. Jangan menambahkan demo Circuit Breaker, Failover, Replication, atau strategi lain sebagai subtopik tambahan.
+Buat `be-noteme/docs/DEMO-TESTING.md` berisi langkah demo berurutan untuk tepat tiga subtopik: menunjukkan Synchronous RPC request-response, Cache-Aside melalui Cache HIT/MISS dan invalidasi, serta Duplicate Filtering & Retention of Results dengan mengirim request tulis duplikat ber-`X-Request-Id` sama dan membuktikan eksekusi *At-Most-Once*. Jangan menambahkan demo Retry Mechanism, Circuit Breaker, Failover, Replication, atau strategi lain sebagai subtopik tambahan.
 
 ---
 
@@ -823,7 +816,7 @@ Jangan:
 - Membuat mockup tombol/fitur yang tidak berfungsi lalu menganggapnya selesai.
 - Membuat RPC palsu yang sebenarnya hanya memanggil fungsi lokal di proses yang sama.
 - Membuat Caching yang tidak digunakan oleh request aplikasi.
-- Membuat Retry Mechanism yang hanya menampilkan pesan error tanpa timeout dan percobaan ulang yang benar-benar berjalan.
+- Membuat deduplikasi palsu yang tetap mengeksekusi query `INSERT`/`UPDATE` dua kali ke database.
 - Mengambil jalan pintas dengan membuat Main Server mengakses tabel `notes` secara langsung.
 - Mengorbankan keamanan pemisahan data pengguna demi mempermudah demo.
 - Mengklaim dua server berjalan di mesin berbeda jika kenyataannya hanya dua proses pada satu komputer.
@@ -846,8 +839,8 @@ NoteMe dapat dianggap memenuhi rancangan tugas apabila:
 - Main Server memanggil Note Server menggunakan JSON-RPC 2.0 melalui HTTP.
 - Note Server menjalankan operasi catatan dan membatasi data berdasarkan pemilik.
 - Caching file JSON menunjukkan Cache HIT, Cache MISS, TTL, dan invalidasi.
-- Tepat tiga subtopik pilihan telah diterapkan: Synchronous RPC, Cache-Aside, dan Retry Mechanism.
-- Retry Mechanism memiliki timeout, percobaan ulang terbatas, dan error terkontrol setelah seluruh percobaan gagal; tidak ada strategi Fault Tolerance tambahan.
+- Tepat tiga subtopik pilihan telah diterapkan: Synchronous RPC, Cache-Aside, dan Duplicate Filtering & Retention of Results (*At-Most-Once RPC*).
+- Duplicate Filtering & Retention of Results menyaring request non-idempoten duplikat menggunakan riwayat non-volatil tanpa eksekusi ganda; tidak ada strategi Fault Tolerance tambahan seperti Retry Mechanism.
 - Kegagalan operasi tulis tidak pernah dilaporkan sebagai keberhasilan.
 - Pengujian dan skenario demonstrasi RPC, Caching, serta Fault Tolerance terdokumentasi.
 - Seluruh tampilan mengikuti `DESIGN.md`.

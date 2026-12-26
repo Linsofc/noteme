@@ -195,7 +195,7 @@ PERHATIAN: Hanya ada TIGA subtopik yang harus diterapkan secara keseluruhan.
 |---|---|---|
 | 1 | RPC | Synchronous RPC (Request-Response) |
 | 2 | Caching | Cache-Aside Pattern |
-| 3 | Fault Tolerance | Retry Mechanism |
+| 3 | Fault Tolerance / RPC Reliability | Duplicate Filtering & Retention of Results (At-Most-Once RPC) |
 
 Jangan menambahkan subtopik pilihan keempat.
 
@@ -247,21 +247,18 @@ Ketentuan:
 - Lakukan invalidasi ketika data catatan berubah.
 - Jangan menyimpan informasi autentikasi di cache.
 
-### C. Retry Mechanism
+### C. Duplicate Filtering & Retention of Results (At-Most-Once RPC)
 
-Implementasikan Retry Mechanism pada komunikasi Main Server menuju Note Server.
+Implementasikan Duplicate Filtering & Retention of Results pada Note Server untuk operasi RPC non-idempoten (`notes.create`, `notes.update`, `notes.delete`, `notes.togglePin`).
 
 Ketentuan:
-- Timeout komunikasi.
-- Maksimal tiga percobaan total termasuk percobaan pertama.
-- Retry hanya untuk kegagalan komunikasi yang bersifat sementara.
-- Logging percobaan dan kegagalan.
-- Setelah retry habis, berikan error terkontrol.
-- Aplikasi utama tidak boleh crash.
-- Jangan memberikan respons sukses palsu.
-- Jangan menggunakan cache sebagai fallback ketika Note Server mati.
+- Nomor urut request monotonik dari klien (`X-Request-Id`) diteruskan ke `id` JSON-RPC.
+- Penyimpanan hasil eksekusi pertama secara non-volatil di `be-noteme/storage/rpc-history/`.
+- Request duplikat dengan ID dan parameter sama disaring tanpa eksekusi ulang ke MySQL dan mengembalikan hasil tersimpan (`duplicate_filtered: true`).
+- Terisolasi per `user_id` dan menolak konflik payload berbeda pada ID yang sama (`409`).
+- Logging `dedup RETAIN` dan `dedup DUPLICATE_FILTERED` pada `note.log`.
 
-Uji dengan mematikan Note Server secara sengaja.
+Uji dengan mengirim request tulis yang sama dua kali berturut-turut menggunakan `X-Request-Id` identik.
 
 Catatan: JSON encoding, TTL, invalidasi cache, timeout, dan logging merupakan mekanisme pendukung, bukan subtopik tambahan.
 
@@ -358,7 +355,7 @@ Tanggung jawab:
 - Validasi request.
 - Authorization.
 - RPC client.
-- Retry Mechanism.
+- Duplicate Filtering & Retention of Results (At-Most-Once RPC).
 - Dokumentasi API manual.
 
 Main Server tidak boleh mengakses tabel `notes` secara langsung untuk operasi CRUD.
@@ -606,11 +603,11 @@ Kerjakan dengan urutan berikut.
 - Implementasikan invalidasi cache.
 - Uji konsistensi database dan cache.
 
-**FASE 7 — Fault Tolerance**
-- Implementasikan timeout.
-- Implementasikan Retry Mechanism maksimal tiga percobaan.
-- Implementasikan error handling.
-- Uji dengan Note Server dimatikan.
+**FASE 7 — Fault Tolerance (At-Most-Once Deduplication)**
+- Implementasikan nomor urut `X-Request-Id` di frontend & Main Server.
+- Implementasikan Duplicate Filtering & Retention of Results di Note Server.
+- Implementasikan isolasi per user dan deteksi konflik payload (`409`).
+- Uji pengiriman request tulis duplikat.
 
 **FASE 8 — Frontend**
 - Buat Landing Page.
@@ -633,7 +630,7 @@ Kerjakan dengan urutan berikut.
 - Uji seluruh REST API.
 - Uji JSON-RPC.
 - Uji Cache HIT/MISS.
-- Uji Retry Mechanism.
+- Uji Duplicate Filtering & Retention of Results (At-Most-Once RPC).
 - Uji tampilan desktop dan mobile.
 - Perbaiki bug.
 - Pastikan tidak ada framework atau library pihak ketiga.
@@ -649,7 +646,7 @@ Urutan prioritas:
 3. REST API yang berfungsi.
 4. RPC yang benar-benar berjalan.
 5. Caching yang dapat dibuktikan.
-6. Retry Mechanism yang dapat dibuktikan.
+6. Duplicate Filtering & Retention of Results yang dapat dibuktikan.
 7. Integrasi frontend.
 8. Dokumentasi API.
 9. Penyempurnaan tampilan berdasarkan DESIGN.md.
@@ -678,7 +675,7 @@ NoteMe dinyatakan selesai apabila:
 - Main Server dan Note Server berjalan sebagai dua proses berbeda.
 - Synchronous RPC berhasil.
 - Cache-Aside berhasil dan dapat menunjukkan Cache HIT/MISS.
-- Retry Mechanism berjalan ketika Note Server mengalami kegagalan.
+- Duplicate Filtering & Retention of Results mencegah eksekusi ganda pada operasi tulis duplikat.
 - Ketiga subtopik dapat didemonstrasikan.
 - Tampilan mengikuti DESIGN.md.
 - Tidak menggunakan framework atau library pihak ketiga.
@@ -696,7 +693,7 @@ Lakukan hal berikut:
 2. Periksa repository.
 3. Buat atau rapikan struktur folder sesuai AGENTS.md.
 4. Implementasikan backend dan database.
-5. Implementasikan komunikasi RPC, Caching, dan Retry Mechanism.
+5. Implementasikan komunikasi RPC, Caching, dan Duplicate Filtering & Retention of Results.
 6. Implementasikan frontend sesuai DESIGN.md.
 7. Hubungkan frontend dengan backend.
 8. Buat dokumentasi API manual.
@@ -727,7 +724,7 @@ Implementasikan tepat tiga subtopik Sistem Terdistribusi:
 
 1. Synchronous RPC.
 2. Cache-Aside.
-3. Retry Mechanism.
+3. Duplicate Filtering & Retention of Results (At-Most-Once RPC).
 
 Seluruh tampilan wajib mengikuti DESIGN.md dan seluruh implementasi teknis wajib mengikuti AGENTS.md.
 
