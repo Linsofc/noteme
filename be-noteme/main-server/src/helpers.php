@@ -86,16 +86,33 @@ function require_csrf(): void
     if (!$token || !hash_equals($_SESSION['csrf'] ?? '', $token)) fail(403, 'CSRF_INVALID', 'Token keamanan tidak valid. Muat ulang halaman.');
 }
 
-function rpc_call(string $method, array $params, bool $write = false): array
+function client_request_id(): ?string
+{
+    $raw = $_SERVER['HTTP_X_REQUEST_ID'] ?? null;
+    if ($raw === null || trim($raw) === '') return null;
+    $id = trim($raw);
+    if (!preg_match('/^[A-Za-z0-9._:-]{4,80}$/', $id)) {
+        fail(422, 'VALIDATION_ERROR', 'Header X-Request-Id harus 4–80 karakter (huruf, angka, titik, garis bawah, titik dua, atau strip).');
+    }
+    return $id;
+}
+
+function rpc_call(string $method, array $params, ?string $requestId = null): array
 {
     $c = config();
-    if (($c['rpc_secret'] ?? '') === '' || $c['rpc_secret'] === 'replace-with-a-long-random-secret') fail(503, 'NOTE_SERVICE_UNAVAILABLE', 'Konfigurasi layanan internal belum siap.');
-    $id = bin2hex(random_bytes(8));
+    if (($c['rpc_secret'] ?? '') === '' || $c['rpc_secret'] === 'replace-with-a-long-random-secret') {
+        fail(503, 'NOTE_SERVICE_UNAVAILABLE', 'Konfigurasi layanan internal belum siap.');
+    }
+    // Gunakan satu ID request tetap di seluruh percobaan retry agar Note Server
+    // dapat melakukan Duplicate Filtering & Retention of Results (At-Most-Once RPC)
+    $id = $requestId ?? ('srv-' . bin2hex(random_bytes(8)));
     $payload = json_encode(['jsonrpc' => '2.0', 'method' => $method, 'params' => $params, 'id' => $id]);
-    $attempts = (int)($c['retry_attempts'] ?? 3);
+    $attempts = max(1, (int)($c['retry_attempts'] ?? 3));
+
     for ($attempt = 1; $attempt <= $attempts; $attempt++) {
         $timestamp = (string)time();
         $signature = hash_hmac('sha256', $timestamp . '.' . $payload, $c['rpc_secret']);
+
         $handle = curl_init(rtrim($c['note_server_url'], '/') . '/rpc');
         curl_setopt_array($handle, [
             CURLOPT_POST => true,
@@ -103,31 +120,44 @@ function rpc_call(string $method, array $params, bool $write = false): array
             CURLOPT_RETURNTRANSFER => true,
             CURLOPT_CONNECTTIMEOUT => 1,
             CURLOPT_TIMEOUT => (int)($c['rpc_timeout_seconds'] ?? 2),
-            CURLOPT_HTTPHEADER => ['Content-Type: application/json', 'X-NoteMe-Timestamp: ' . $timestamp, 'X-NoteMe-Signature: ' . $signature]
+            CURLOPT_HTTPHEADER => [
+                'Content-Type: application/json',
+                'X-NoteMe-Timestamp: ' . $timestamp,
+                'X-NoteMe-Signature: ' . $signature
+            ]
         ]);
         $raw = curl_exec($handle);
         $errno = curl_errno($handle);
         $status = (int)curl_getinfo($handle, CURLINFO_HTTP_CODE);
         curl_close($handle);
+
         $retryable = $errno !== 0 || in_array($status, [502, 503, 504], true);
         if (!$retryable && $raw !== false) {
             $response = json_decode($raw, true);
             if (is_array($response) && isset($response['error'])) {
                 $error = $response['error'];
-                if (($error['code'] ?? 0) === -32602) fail(422, 'VALIDATION_ERROR', $error['message'] ?? 'Parameter tidak valid.');
-                if (($error['code'] ?? 0) === -32004) fail(404, 'NOT_FOUND', 'Catatan tidak ditemukan.');
-                if (($error['code'] ?? 0) === -32001) {
+                $errCode = (int)($error['code'] ?? 0);
+                if ($errCode === -32602) fail(422, 'VALIDATION_ERROR', $error['message'] ?? 'Parameter tidak valid.');
+                if ($errCode === -32004) fail(404, 'NOT_FOUND', 'Catatan tidak ditemukan.');
+                if ($errCode === -32009) fail(409, 'REQUEST_ID_CONFLICT', $error['message'] ?? 'X-Request-Id sudah digunakan untuk parameter berbeda.');
+                if ($errCode === -32001) {
                     log_event('rpc internal_auth_failed method=' . $method);
                     fail(500, 'RPC_ERROR', 'Autentikasi layanan internal gagal.');
                 }
                 fail(500, 'RPC_ERROR', 'Permintaan catatan gagal diproses.');
             }
-            if (is_array($response) && ($response['id'] ?? null) === $id && array_key_exists('result', $response)) return $response['result'];
+            if (is_array($response) && (string)($response['id'] ?? '') === $id && array_key_exists('result', $response)) {
+                return $response['result'];
+            }
             $retryable = true;
         }
-        log_event('rpc method=' . $method . ' attempt=' . $attempt . ' failure=' . ($errno ? 'transport_' . $errno : 'http_' . $status));
-        if (!$retryable || $write) break;
-        if ($attempt < $attempts) usleep((int)($c['retry_delay_ms'] ?? 150) * 1000 * $attempt);
+
+        log_event('rpc method=' . $method . ' id=' . $id . ' attempt=' . $attempt . ' failure=' . ($errno ? 'transport_' . $errno : 'http_' . $status));
+        if (!$retryable) break;
+        if ($attempt < $attempts) {
+            usleep((int)($c['retry_delay_ms'] ?? 150) * 1000 * $attempt);
+        }
     }
+
     fail(503, 'NOTE_SERVICE_UNAVAILABLE', 'Layanan catatan sedang tidak tersedia. Coba lagi sebentar.');
 }

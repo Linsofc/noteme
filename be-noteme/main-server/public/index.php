@@ -18,7 +18,7 @@ if ($origin === $c['frontend_origin']) {
     header('Vary: Origin');
 }
 header('Access-Control-Allow-Methods: GET, POST, PUT, DELETE, OPTIONS');
-header('Access-Control-Allow-Headers: Content-Type, X-CSRF-Token');
+header('Access-Control-Allow-Headers: Content-Type, X-CSRF-Token, X-Request-Id');
 if ($method === 'OPTIONS') {
     http_response_code(204);
     exit;
@@ -170,7 +170,8 @@ try {
         if (in_array($method, ['POST', 'PUT', 'DELETE'], true)) {
             require_csrf();
         }
-        // Release session file lock before network I/O & potential RPC retries
+        $reqId = client_request_id();
+        // Release session file lock before network I/O to Note Server
         session_write_close();
 
         if ($method === 'GET' && $path === '/api/notes') {
@@ -180,25 +181,31 @@ try {
                 fail(422, 'VALIDATION_ERROR', 'Parameter pencarian atau kategori tidak valid.');
             }
             $params = $base + ['q' => trim($rawQ), 'category' => trim($rawCat)];
-            ok(rpc_call('notes.list', $params));
+            ok(rpc_call('notes.list', $params, $reqId));
         }
         if (preg_match('#^/api/notes/(\d+)(/pin)?$#', $path, $m)) {
             $id = (int)$m[1];
             if (!empty($m[2]) && $method === 'POST') {
-                ok(rpc_call('notes.togglePin', $base + ['id' => $id], true), 'Status pin diperbarui.');
+                $res = rpc_call('notes.togglePin', $base + ['id' => $id], $reqId);
+                ok($res, !empty($res['duplicate_filtered']) ? 'Permintaan duplikat disaring (hasil tersimpan dikembalikan).' : 'Status pin diperbarui.');
             }
-            if ($method === 'GET') ok(rpc_call('notes.get', $base + ['id' => $id]));
+            if ($method === 'GET') ok(rpc_call('notes.get', $base + ['id' => $id], $reqId));
             if ($method === 'PUT') {
                 $b = body_json();
-                ok(rpc_call('notes.update', ['user_id' => $u['id'], 'id' => $id] + $b, true), 'Catatan diperbarui.');
+                $res = rpc_call('notes.update', ['user_id' => $u['id'], 'id' => $id] + $b, $reqId);
+                ok($res, !empty($res['duplicate_filtered']) ? 'Permintaan duplikat disaring (hasil tersimpan dikembalikan).' : 'Catatan diperbarui.');
             }
             if ($method === 'DELETE') {
-                ok(rpc_call('notes.delete', $base + ['id' => $id], true), 'Catatan dihapus.');
+                $res = rpc_call('notes.delete', $base + ['id' => $id], $reqId);
+                ok($res, !empty($res['duplicate_filtered']) ? 'Permintaan duplikat disaring (hasil tersimpan dikembalikan).' : 'Catatan dihapus.');
             }
         }
         if ($path === '/api/notes' && $method === 'POST') {
             $b = body_json();
-            ok(rpc_call('notes.create', $base + $b, true), 'Catatan dibuat.', 201);
+            $res = rpc_call('notes.create', $base + $b, $reqId);
+            $status = !empty($res['duplicate_filtered']) ? 200 : 201;
+            $msg = !empty($res['duplicate_filtered']) ? 'Permintaan duplikat disaring (hasil tersimpan dikembalikan).' : 'Catatan dibuat.';
+            ok($res, $msg, $status);
         }
     }
     session_write_close();

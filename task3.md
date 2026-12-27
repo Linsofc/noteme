@@ -121,16 +121,21 @@ Seluruh styling pada `fe-noteme/css/style.css` dan `fe-noteme/css/api-docs.css` 
 | **Uji Live Retry Mechanism** | Mematikan proses Note Server lalu memanggil RPC baca dari Main Server: tercatat 3 percobaan (`attempt=1..3`) di `main.log` dengan backoff dan menghasilkan error terkontrol `NOTE_SERVICE_UNAVAILABLE` (`503`) | **Lolos** |
 | **Uji Unit Cache-Aside & `notes.update`** | Siklus `cache MISS` → `cache HIT` → `cache INVALIDATE` terisolasi antar-user, serta preservasi `is_pinned` saat edit catatan tanpa field `is_pinned` | **Lolos** |
 
-> **Catatan Keterbukaan Lingkungan Lokal:** Pada saat pengujian otomatis dijalankan lewat CLI, service **MySQL pada Laragon (`127.0.0.1:3306`)** sedang tidak aktif (*connection refused*). Seluruh konfigurasi lokal (`config.local.php`) dan skema SQL (`be-noteme/database/noteme.sql`) sudah siap; begitu service MySQL pada Laragon dinyalakan dan `noteme.sql` diimpor satu kali, aplikasi siap langsung digunakan penuh melalui browser.
+| **Uji End-to-End Penuh dengan MySQL Lokal (`noteme`)** | Impor skema `noteme.sql`, jalankan 3 proses server, uji Register, duplikat `409`, Login + Session + CSRF, Create/Read/Update/Pin/Delete catatan via RPC, Cache `MISS` → `HIT` → `INVALIDATE`, isolasi ownership 2 akun (`404`), update profil/password, matikan Note Server (3x Retry → `503`), nyalakan kembali Note Server (pulih `200`), dan Logout | **Lolos** (`E2E_ALL_PASSED`) |
 
 ---
 
 ## 4. Cara Langsung Menjalankan Aplikasi
 
-1. Nyalakan service **MySQL** di Laragon, lalu pastikan skema database sudah terimpor:
-   ```sh
-   mysql -u root < be-noteme/database/noteme.sql
-   ```
+1. Pastikan service **MySQL** di Laragon aktif (skema database `noteme` beserta tabel `users` dan `notes` sudah terimpor; jika ingin mengimpor ulang tanpa prompt password, gunakan `-h 127.0.0.1` tanpa `-p`):
+   - **PowerShell (Windows):**
+     ```powershell
+     mysql -h 127.0.0.1 -u root -e "source be-noteme/database/noteme.sql"
+     ```
+   - **CMD / Bash:**
+     ```sh
+     mysql -h 127.0.0.1 -u root < be-noteme/database/noteme.sql
+     ```
 2. Buka 3 terminal di folder root proyek (`d:\Sister\noteme`) dan jalankan:
    ```sh
    # Terminal 1 — Frontend Statis

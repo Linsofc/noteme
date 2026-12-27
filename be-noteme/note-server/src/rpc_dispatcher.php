@@ -1,6 +1,7 @@
 <?php
 require_once __DIR__ . '/helpers.php';
 require_once __DIR__ . '/note_service.php';
+require_once __DIR__ . '/dedup.php';
 
 $raw = file_get_contents('php://input');
 $timestamp = $_SERVER['HTTP_X_NOTEME_TIMESTAMP'] ?? '';
@@ -24,11 +25,36 @@ if (
     rpc_error($request['id'] ?? null, -32600, 'Invalid Request');
 }
 
+$reqId = trim((string)$request['id']);
+if ($reqId === '' || strlen($reqId) > 80) {
+    rpc_error($request['id'], -32600, 'Invalid Request ID');
+}
+
 try {
-    $result = note_dispatch($request['method'], $request['params']);
-    nlog('rpc method=' . $request['method'] . ' id=' . $request['id'] . ' status=ok');
+    $method = $request['method'];
+    $params = $request['params'];
+
+    if (dedup_is_non_idempotent($method)) {
+        $uid = filter_var($params['user_id'] ?? null, FILTER_VALIDATE_INT);
+        if (!$uid || $uid < 1) {
+            throw new InvalidArgumentException('user_id tidak valid');
+        }
+        $result = dedup_execute_at_most_once(
+            $uid,
+            $method,
+            $reqId,
+            $params,
+            static fn(): array => note_dispatch($method, $params)
+        );
+    } else {
+        $result = note_dispatch($method, $params);
+    }
+
+    nlog('rpc method=' . $method . ' id=' . $reqId . ' status=ok');
     header('Content-Type: application/json; charset=utf-8');
     echo json_encode(['jsonrpc' => '2.0', 'result' => $result, 'id' => $request['id']], JSON_UNESCAPED_UNICODE);
+} catch (DedupConflictException $error) {
+    rpc_error($request['id'], -32009, $error->getMessage());
 } catch (InvalidArgumentException $error) {
     rpc_error($request['id'], -32602, $error->getMessage());
 } catch (OutOfBoundsException $error) {
